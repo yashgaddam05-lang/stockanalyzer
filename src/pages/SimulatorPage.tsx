@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Dices, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { Dices, Download, FolderPlus, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { ASSUMPTIONS_UPDATED, PRESETS, STRESS_SHIFT, TICKERS, UNIVERSE, regimesFor } from '@/lib/portfolio-sim';
 import type { FanPoint, SimMode, SimStats, Weights } from '@/lib/portfolio-sim';
 import type { SimRequest } from '@/lib/portfolio-sim.worker';
@@ -9,6 +9,9 @@ import { track } from '@/lib/analytics';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { SaveMixDialog } from '@/components/simulator/SaveMixDialog';
+import { useMixLines } from '@/components/simulator/mix-lines';
+import { downloadText, mixCsv } from '@/components/simulator/export-mix';
 
 interface ModeResult {
   stats: SimStats;
@@ -188,6 +191,31 @@ export default function SimulatorPage() {
         setNote(`Found by testing thousands of mixes in 5% steps on one batch of futures, then re-checked on ${(45000).toLocaleString()} different ones.`);
       }
     );
+  };
+
+  const [saveOpen, setSaveOpen] = useState(false);
+  // Save/download what is on screen: the mix the shown results belong to.
+  const resultWeights = result?.weights ?? weights;
+  const lines = useMixLines(resultWeights, amount);
+  const preset = PRESETS.find((p) => JSON.stringify(p.weights) === JSON.stringify(resultWeights));
+  const mixName = `${preset ? preset.label : 'Simulator mix'} · ${usd(amount)}`;
+  const stale = result !== null && JSON.stringify(result.weights) !== key;
+
+  const download = () => {
+    if (!result) return;
+    track('simulator_download', { stocks: lines.length });
+    const csv = mixCsv({
+      amount,
+      years,
+      lines,
+      results: [
+        { label: 'Base odds', stats: result.optimistic.stats },
+        { label: 'Stress test', stats: result.stress.stats },
+      ],
+      fan: result[mode].fan,
+      fanLabel: mode === 'stress' ? 'stress test' : 'base odds',
+    });
+    downloadText(`3x-hunter-simulation-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
   const shown = result?.[mode];
@@ -408,6 +436,27 @@ export default function SimulatorPage() {
                   </p>
                 </div>
                 <FanChart fan={shown.fan} amount={amount} />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      track('simulator_save_open', { stocks: lines.length });
+                      setSaveOpen(true);
+                    }}
+                    disabled={stale || busy !== null}
+                    className="flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[13px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    <FolderPlus className="h-4 w-4" aria-hidden="true" /> Save to portfolio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={download}
+                    disabled={stale || busy !== null}
+                    className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[13px] font-semibold text-neutral-800 hover:border-neutral-400 disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" /> Download (CSV)
+                  </button>
+                </div>
                 <p className="text-[12px] text-neutral-500">
                   Line: middle outcome. Shaded: bottom 10% to top 10%. Dashed: what you put in.
                   {other && (
@@ -423,6 +472,16 @@ export default function SimulatorPage() {
           </Card>
         </div>
       </div>
+
+      {result && (
+        <SaveMixDialog
+          open={saveOpen}
+          onOpenChange={setSaveOpen}
+          lines={lines}
+          defaultName={mixName}
+          summary={`Simulated ${years}-year range for this mix: ${usd(result.optimistic.stats.p10 * amount)} / ${usd(result.optimistic.stats.p50 * amount)} / ${usd(result.optimistic.stats.p90 * amount)} (base odds).`}
+        />
+      )}
 
       <Card className="space-y-3 p-6 text-[14px] leading-relaxed text-neutral-700">
         <h2 className="text-[15px] font-semibold text-neutral-900">How the simulation works</h2>
