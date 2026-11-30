@@ -108,11 +108,13 @@ export interface SimStats {
   p10: number;
   p50: number;
   p90: number;
-  /** Share of futures that end below the starting amount. */
+  /** Share of futures that end below the money put in. */
   loss: number;
-  /** Share of futures that end at 10x or more. */
+  /** Share of futures that end at 10x the money put in or more. */
   tenX: number;
   paths: number;
+  /** Money put in by the end: start + deposits. Values above are in the same unit. */
+  invested: number;
 }
 
 export interface FanPoint {
@@ -120,6 +122,8 @@ export interface FanPoint {
   p10: number;
   p50: number;
   p90: number;
+  /** Money put in up to this year. */
+  invested: number;
 }
 
 // ---------- randomness (seeded, so runs are reproducible) ----------
@@ -256,16 +260,16 @@ export function simulate(seed: number, N: number, Y: number, mode: SimMode, weig
 
 // ---------- statistics ----------
 
-export function quantiles(v: Float32Array): SimStats {
+export function quantiles(v: Float32Array, invested = 1): SimStats {
   const s = Float32Array.from(v).sort();
   const N = s.length;
   let loss = 0;
   let tenX = 0;
   for (let i = 0; i < N; i++) {
-    if (v[i] < 1) loss++;
-    if (v[i] >= 10) tenX++;
+    if (v[i] < invested) loss++;
+    if (v[i] >= 10 * invested) tenX++;
   }
-  return { p10: s[Math.floor(N * 0.1)], p50: s[Math.floor(N * 0.5)], p90: s[Math.floor(N * 0.9)], loss: loss / N, tenX: tenX / N, paths: N };
+  return { p10: s[Math.floor(N * 0.1)], p50: s[Math.floor(N * 0.5)], p90: s[Math.floor(N * 0.9)], loss: loss / N, tenX: tenX / N, paths: N, invested };
 }
 
 export function toVector(w: Weights): Float64Array {
@@ -283,21 +287,36 @@ export const TEST_PATHS = 15000;
 export const SEARCH_SEED = 7;
 export const SEARCH_PATHS = 12000;
 
-/** Evaluate a mix on the out-of-sample futures. Values are per $1 invested. */
-export function evaluate(weights: Weights, Y: number, mode: SimMode): { stats: SimStats; fan: FanPoint[] } {
+/**
+ * Evaluate a mix on the out-of-sample futures, in dollars. `start` is invested at year 0 and
+ * `annual` is added at the start of every year (weekly deposits x 52), buying the same mix.
+ * Defaults (1, 0) give values per $1 invested.
+ */
+export function evaluate(weights: Weights, Y: number, mode: SimMode, start = 1, annual = 0): { stats: SimStats; fan: FanPoint[] } {
   const w = toVector(weights);
   const runs = TEST_SEEDS.map((seed) => simulate(seed, TEST_PATHS, Y, mode, w));
   const total = TEST_SEEDS.length * TEST_PATHS;
+  // Per path: growth of $1 from year 0 (g[t]), and deposits' units bought so far (each deposit
+  // made at the start of year k buys annual / g[k-1] units of the $1-path).
+  const growth = Array.from({ length: Y + 1 }, () => new Float32Array(total));
+  for (let t = 0; t <= Y; t++) runs.forEach((r, i) => growth[t].set(r.yearly![t], i * TEST_PATHS));
+  const units = new Float64Array(total).fill(start);
   const fan: FanPoint[] = [];
   let final = new Float32Array(total);
   for (let t = 0; t <= Y; t++) {
+    if (t > 0 && annual > 0) {
+      const g = growth[t - 1];
+      for (let n = 0; n < total; n++) units[n] += annual / g[n];
+    }
+    const invested = start + annual * t;
     const v = new Float32Array(total);
-    runs.forEach((r, i) => v.set(r.yearly![t], i * TEST_PATHS));
-    const q = quantiles(v);
-    fan.push({ year: t, p10: q.p10, p50: q.p50, p90: q.p90 });
+    const g = growth[t];
+    for (let n = 0; n < total; n++) v[n] = units[n] * g[n];
+    const q = quantiles(v, invested);
+    fan.push({ year: t, p10: q.p10, p50: q.p50, p90: q.p90, invested });
     if (t === Y) final = v;
   }
-  return { stats: quantiles(final), fan };
+  return { stats: quantiles(final, start + annual * Y), fan };
 }
 
 /**

@@ -7,6 +7,7 @@ import { useDocumentTitle } from '@/components/marketing/useDocumentTitle';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { GrowthAdmin } from '@/components/growth/GrowthAdmin';
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '--');
 
@@ -122,6 +123,8 @@ export default function AdminPage() {
             ))
           : Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-20" />)}
       </div>
+
+      <GrowthAdmin />
 
       {ai && (
         <Card className="space-y-4 p-5">

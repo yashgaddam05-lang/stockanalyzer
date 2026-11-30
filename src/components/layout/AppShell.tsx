@@ -7,6 +7,7 @@ import { Footer } from '@/components/layout/Footer';
 import { Skeleton } from '@/components/ui/skeleton';
 import { OnboardingGate } from '@/components/auth/OnboardingGate';
 import { AssistantProvider } from '@/components/assistant/AssistantProvider';
+import { GrowthTracker } from '@/components/growth/GrowthTracker';
 
 // Loaded after the page so chat code never delays first paint or sign-in.
 const AssistantWidget = lazy(() => import('@/components/assistant/AssistantWidget').then((m) => ({ default: m.AssistantWidget })));
@@ -30,6 +31,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     <AssistantProvider>
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <NavBar />
+      <GrowthTracker />
       <main className="flex-1 w-full mx-auto max-w-6xl px-4 sm:px-8 py-8">
         <OnboardingGate fallback={<PageFallback />}>
           <Suspense fallback={<PageFallback />}>{children ?? <Outlet />}</Suspense>

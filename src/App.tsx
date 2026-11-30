@@ -14,6 +14,7 @@ import { MaintenanceGate } from '@/components/layout/MaintenanceGate';
 
 // Public pages (the landing page is eager for first paint).
 const PricingPage = lazy(() => import('@/pages/marketing/PricingPage'));
+const StudentsPage = lazy(() => import('@/pages/marketing/StudentsPage'));
 const LegalPage = lazy(() => import('@/pages/marketing/LegalPage'));
 const MethodologyPage = lazy(() => import('@/pages/MethodologyPage'));
 const TrackRecordPage = lazy(() => import('@/pages/TrackRecordPage'));
@@ -42,6 +43,8 @@ const BotsPage = lazy(() => import('@/pages/BotsPage'));
 const TemperamentPage = lazy(() => import('@/pages/TemperamentPage'));
 const GoalPage = lazy(() => import('@/pages/GoalPage'));
 const SimulatorPage = lazy(() => import('@/pages/SimulatorPage'));
+const LeaguesPage = lazy(() => import('@/pages/LeaguesPage'));
+const ProgressPage = lazy(() => import('@/pages/ProgressPage'));
 const PaperPage = lazy(() => import('@/pages/PaperPage'));
 const BillingPage = lazy(() => import('@/pages/BillingPage'));
 const AdminPage = lazy(() => import('@/pages/AdminPage'));
@@ -103,6 +106,7 @@ export default function App() {
         <Route element={<MarketingLayout />}>
           <Route index element={<LandingPage />} />
           <Route path="pricing" element={<Lazy><PricingPage /></Lazy>} />
+          <Route path="students" element={<Lazy><StudentsPage /></Lazy>} />
           <Route path="news" element={<Lazy><div className="mx-auto max-w-6xl px-4 py-8 sm:px-8"><NewsPage publicView /></div></Lazy>} />
           <Route path="methodology" element={<Lazy><div className="mx-auto max-w-6xl px-4 py-8 sm:px-8"><MethodologyPage /></div></Lazy>} />
           <Route path="track-record" element={<Lazy><div className="mx-auto max-w-6xl px-4 py-8 sm:px-8"><TrackRecordPage /></div></Lazy>} />
@@ -150,6 +154,8 @@ export default function App() {
             <Route path="temperament" element={<TemperamentPage />} />
             <Route path="goal" element={<GoalPage />} />
             <Route path="simulator" element={<SimulatorPage />} />
+            <Route path="leagues" element={<LeaguesPage />} />
+            <Route path="progress" element={<ProgressPage />} />
             <Route path="paper" element={<PaperPage />} />
             <Route path="billing" element={<BillingPage />} />
             <Route path="admin" element={<AdminPage />} />

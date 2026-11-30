@@ -793,3 +793,139 @@ export function getPersonNews(person: string, company?: string, ticker?: string)
 export function getLeadership(ticker: string): Promise<LeadershipResponse> {
   return request<LeadershipResponse>(`/api/leadership?${new URLSearchParams({ ticker }).toString()}`);
 }
+
+// ---------- Growth: progress, achievements, invites, Campus Leagues ----------
+
+export type ActivityEvent =
+  | 'visit'
+  | 'simulation_run'
+  | 'best_mix_found'
+  | 'simulator_saved'
+  | 'simulator_download'
+  | 'card_shared'
+  | 'invite_copied';
+
+export interface AchievementItem {
+  id: string;
+  title: string;
+  detail: string;
+  points: number;
+  earned: boolean;
+  progress: number;
+  label?: string;
+}
+
+export interface ProgressState {
+  code: string;
+  xp: number;
+  level: number;
+  floor: number;
+  next: number | null;
+  counts: {
+    visitDays: number;
+    currentStreak: number;
+    bestStreak: number;
+    simulations: number;
+    bestMixes: number;
+    saves: number;
+    shares: number;
+    leaguesJoined: number;
+    leaguesCreated: number;
+    bestLeagueRank: number | null;
+    invites: number;
+    portfolios: number;
+    paperAccounts: number;
+  };
+  achievements: AchievementItem[];
+  activeDays: string[];
+  recent: { event: string; at: string }[];
+}
+
+export interface GrowthAdminStats {
+  active7: number;
+  active30: number;
+  funnel: Record<string, number>;
+  events30: Record<string, number>;
+  referrals: { total: number; viaLeague: number; last30: number };
+  topReferrers: { code: string; invites: number }[];
+  leagues: { total: number; active: number; players: number; biggest: { name: string; school: string | null; players: number }[] };
+  topSchools: { school: string; players: number }[];
+}
+
+export function getProgress(): Promise<ProgressState> {
+  return request<ProgressState>('/api/progress');
+}
+
+export function getGrowthAdmin(): Promise<GrowthAdminStats> {
+  return request<GrowthAdminStats>('/api/progress?scope=admin');
+}
+
+/** Fire-and-forget activity log. Never throws. */
+export function logActivity(event: ActivityEvent, meta: Record<string, string | number | boolean> = {}): void {
+  request<void>('/api/progress', { method: 'POST', body: JSON.stringify({ event, meta }) }).catch(() => undefined);
+}
+
+export function claimReferral(code: string): Promise<{ credited: boolean }> {
+  return request<{ credited: boolean }>('/api/progress', { method: 'POST', body: JSON.stringify({ action: 'claim_ref', code }) });
+}
+
+export interface LeaguePickResult {
+  ticker: string;
+  entry: number;
+  price: number;
+  ret: number;
+}
+
+export interface LeagueStanding {
+  name: string;
+  rank: number;
+  ret: number;
+  value: number;
+  picks: LeaguePickResult[];
+  isMe: boolean;
+}
+
+export interface LeagueInfo {
+  code: string;
+  name: string;
+  school: string | null;
+  startingCash: number;
+  maxPicks: number;
+  endsAt: string;
+  createdAt: string;
+  ended: boolean;
+  players: number;
+  isOwner?: boolean;
+}
+
+export interface LeagueDetail {
+  league: LeagueInfo;
+  me: (LeagueStanding & { userId?: string }) | null;
+  standings: LeagueStanding[];
+}
+
+export interface MyLeague extends LeagueInfo {
+  rank: number | null;
+  ret: number | null;
+  leader: { name: string; ret: number } | null;
+}
+
+export function getMyLeagues(): Promise<{ leagues: MyLeague[] }> {
+  return request<{ leagues: MyLeague[] }>('/api/leagues');
+}
+
+export function getLeague(code: string): Promise<LeagueDetail> {
+  return request<LeagueDetail>(`/api/leagues?code=${encodeURIComponent(code)}`);
+}
+
+export function createLeague(input: { name: string; school?: string; days: number; maxPicks: number; displayName: string; picks: string[] }): Promise<LeagueDetail> {
+  return request<LeagueDetail>('/api/leagues', { method: 'POST', body: JSON.stringify({ action: 'create', ...input }) });
+}
+
+export function joinLeague(code: string, displayName: string, picks: string[]): Promise<LeagueDetail> {
+  return request<LeagueDetail>('/api/leagues', { method: 'POST', body: JSON.stringify({ action: 'join', code, displayName, picks }) });
+}
+
+export function leaveLeague(code: string): Promise<void> {
+  return request<void>('/api/leagues', { method: 'POST', body: JSON.stringify({ action: 'leave', code }) });
+}

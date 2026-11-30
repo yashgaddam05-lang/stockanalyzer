@@ -4,6 +4,9 @@ import { BrowserRouter } from 'react-router-dom';
 import App from '@/App';
 import { AuthProvider } from '@/components/auth/AuthProvider';
 import './index.css';
+import { captureReferral } from '@/components/growth/referral';
+
+captureReferral();
 
 // Installable app (PWA). Production only, so dev never serves stale cached files.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

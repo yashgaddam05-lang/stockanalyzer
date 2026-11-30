@@ -47,6 +47,8 @@ const ROUTES: Record<string, Handler> = {
   'portfolio-import': portfolioImport,
   'paper': async (req, res) => (await import('./_routes/paper.js')).default(req, res),
   'portfolios': portfolios,
+  'progress': async (req, res) => (await import('./_routes/progress.js')).default(req, res),
+  'leagues': async (req, res) => (await import('./_routes/leagues.js')).default(req, res),
   'positions': positions,
   'preferences': preferences,
   'price-history': priceHistory,

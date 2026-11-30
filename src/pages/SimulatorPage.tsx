@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Dices, Download, FolderPlus, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Dices, Download, FolderPlus, Loader2, Plus, Share2, Sparkles, X } from 'lucide-react';
 import { ASSUMPTIONS_UPDATED, PRESETS, STRESS_SHIFT, TICKERS, UNIVERSE, regimesFor } from '@/lib/portfolio-sim';
 import type { FanPoint, SimMode, SimStats, Weights } from '@/lib/portfolio-sim';
 import type { SimRequest } from '@/lib/portfolio-sim.worker';
 import { useDocumentTitle } from '@/components/marketing/useDocumentTitle';
 import { track } from '@/lib/analytics';
+import { getProgress, logActivity } from '@/lib/api';
+import { shareCard } from '@/components/growth/share-card';
+import { inviteUrl } from '@/components/growth/referral';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -90,8 +93,9 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
-function FanChart({ fan, amount }: { fan: FanPoint[]; amount: number }) {
-  const data = fan.map((p) => ({ year: p.year, band: [p.p10 * amount, p.p90 * amount] as [number, number], p50: p.p50 * amount, p10: p.p10 * amount, p90: p.p90 * amount }));
+function FanChart({ fan }: { fan: FanPoint[] }) {
+  const data = fan.map((p) => ({ year: p.year, band: [p.p10, p.p90] as [number, number], p50: p.p50, p10: p.p10, p90: p.p90, invested: p.invested }));
+  const log = fan[0].p10 > 0;
   const last = data[data.length - 1];
   return (
     <div
@@ -103,11 +107,11 @@ function FanChart({ fan, amount }: { fan: FanPoint[]; amount: number }) {
         <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: 0 }}>
           <CartesianGrid vertical={false} stroke="#e5e5e5" />
           <XAxis dataKey="year" tickFormatter={(v: number) => `Y${v}`} tick={{ fontSize: 12, fill: '#525252' }} tickLine={false} axisLine={{ stroke: '#d4d4d4' }} />
-          <YAxis scale="log" domain={['auto', 'auto']} allowDataOverflow tickFormatter={(v: number) => usd(v)} tick={{ fontSize: 12, fill: '#525252' }} tickLine={false} axisLine={false} width={60} />
-          <ReferenceLine y={amount} stroke="#a3a3a3" strokeDasharray="4 4" />
+          <YAxis scale={log ? 'log' : 'linear'} domain={log ? ['auto', 'auto'] : [0, 'auto']} allowDataOverflow tickFormatter={(v: number) => usd(v)} tick={{ fontSize: 12, fill: '#525252' }} tickLine={false} axisLine={false} width={60} />
+          <Line dataKey="invested" stroke="#a3a3a3" strokeDasharray="4 4" strokeWidth={1.5} dot={false} isAnimationActive={false} />
           <Tooltip
             formatter={(v: number | [number, number], name: string) =>
-              Array.isArray(v) ? [`${usd(v[0])} to ${usd(v[1])}`, 'Bottom 10% to top 10%'] : [usd(v), name === 'p50' ? 'Middle' : name]
+              Array.isArray(v) ? [`${usd(v[0])} to ${usd(v[1])}`, 'Bottom 10% to top 10%'] : [usd(v), name === 'p50' ? 'Middle' : name === 'invested' ? 'Put in' : name]
             }
             labelFormatter={(y: number) => `Year ${y}`}
             contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#e5e5e5' }}
@@ -125,6 +129,7 @@ export default function SimulatorPage() {
   const run = useSimWorker();
 
   const [amount, setAmount] = useState(100000);
+  const [weekly, setWeekly] = useState(0);
   const [years, setYears] = useState(10);
   const [mode, setMode] = useState<SimMode>('optimistic');
   const [rows, setRows] = useState<{ ticker: string; pct: number }[]>(() =>
@@ -139,6 +144,7 @@ export default function SimulatorPage() {
   const [floorPct, setFloorPct] = useState(103);
   const [onlyMine, setOnlyMine] = useState(false);
 
+  const lastLogged = useRef(0);
   const total = rows.reduce((s, r) => s + (r.pct || 0), 0);
   const weights = useMemo(() => {
     const w: Weights = {};
@@ -149,18 +155,25 @@ export default function SimulatorPage() {
 
   // Re-simulate whenever the mix or horizon changes (debounced).
   useEffect(() => {
-    if (total !== 100) return;
+    if (total !== 100 || amount + weekly <= 0) return;
     const t = setTimeout(() => {
       setBusy('eval');
-      run({ type: 'evaluate', weights, years }, (m) => {
-        if (m.type === 'result') setResult(m);
+      run({ type: 'evaluate', weights, years, amount, weekly }, (m) => {
+        if (m.type === 'result') {
+          setResult(m);
+          // At most one "simulation run" per minute counts toward badges.
+          if (Date.now() - lastLogged.current > 60_000) {
+            lastLogged.current = Date.now();
+            logActivity('simulation_run', { stocks: Object.keys(m.weights).length, years, weekly: weekly > 0 });
+          }
+        }
         if (m.type === 'error') setNote(`Simulation failed: ${m.message}`);
         if (m.type !== 'progress') setBusy(null);
       });
     }, 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, years, total, run]);
+  }, [key, years, total, run, amount, weekly]);
 
   const optimize = () => {
     const allowed = onlyMine ? rows.map((r) => r.ticker) : undefined;
@@ -176,6 +189,8 @@ export default function SimulatorPage() {
         years,
         mode,
         allowed,
+        amount,
+        weekly,
         starts: total === 100 ? [weights, ...PRESETS.map((p) => p.weights)] : PRESETS.map((p) => p.weights),
       },
       (m) => {
@@ -184,6 +199,7 @@ export default function SimulatorPage() {
         if (m.type === 'nofit') return setNote(`No mix of up to ${maxStocks} stocks keeps the bottom 10% above ${floorPct}% of your money under these odds. Lower the floor or allow more stocks.`);
         if (m.type === 'error') return setNote(`Search failed: ${m.message}`);
         setResult(m);
+        logActivity('best_mix_found', { stocks: Object.keys(m.weights).length, max: maxStocks });
         setRows(
           Object.entries(m.weights)
             .sort((a, b) => b[1] - a[1])
@@ -198,16 +214,20 @@ export default function SimulatorPage() {
   const { isPro, loading: planLoading } = usePlan();
   // Save/download what is on screen: the mix the shown results belong to.
   const resultWeights = result?.weights ?? weights;
-  const lines = useMixLines(resultWeights, amount);
+  // With weekly-only plans, a saved portfolio starts with the first year of deposits.
+  const saveAmount = amount > 0 ? amount : weekly * 52;
+  const lines = useMixLines(resultWeights, saveAmount);
   const preset = PRESETS.find((p) => JSON.stringify(p.weights) === JSON.stringify(resultWeights));
-  const mixName = `${preset ? preset.label : 'Simulator mix'} · ${usd(amount)}`;
+  const mixName = `${preset ? preset.label : 'Simulator mix'} · ${usd(saveAmount)}`;
   const stale = result !== null && JSON.stringify(result.weights) !== key;
 
   const download = () => {
     if (!result) return;
     track('simulator_download', { stocks: lines.length });
+    logActivity('simulator_download', { stocks: lines.length });
     const csv = mixCsv({
       amount,
+      weekly,
       years,
       lines,
       results: [
@@ -218,6 +238,28 @@ export default function SimulatorPage() {
       fanLabel: mode === 'stress' ? 'stress test' : 'base odds',
     });
     downloadText(`3x-hunter-simulation-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  const [sharing, setSharing] = useState(false);
+  const shareResult = async () => {
+    if (!result) return;
+    setSharing(true);
+    try {
+      const code = await getProgress().then((p) => p.code).catch(() => null);
+      const st = result[mode].stats;
+      const top = Object.entries(result.weights).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([t, p]) => `${t} ${p}%`).join(' · ');
+      await shareCard({
+        kind: 'simulator',
+        kicker: `Portfolio Simulator · ${years} years`,
+        title: weekly > 0 ? `If I invest ${usd(weekly)} a week${amount > 0 ? ` on top of ${usd(amount)}` : ''}…` : `If I invest ${usd(amount)}…`,
+        big: usd(st.p50),
+        bigLabel: `typical outcome in ${years} years (${usd(st.invested)} put in)`,
+        lines: [`Bad case: ${usd(st.p10)} · Great case: ${usd(st.p90)}`, top, mode === 'stress' ? 'Stress-tested odds' : 'Base odds, 45,000 simulated futures'],
+        invite: code ? inviteUrl(code) : undefined,
+      });
+    } finally {
+      setSharing(false);
+    }
   };
 
   const shown = result?.[mode];
@@ -247,19 +289,51 @@ export default function SimulatorPage() {
                 <Input
                   type="number"
                   inputMode="numeric"
-                  min={1000}
-                  step={1000}
+                  min={0}
+                  step={100}
                   value={amount}
-                  onChange={(e) => setAmount(Math.max(1000, Math.min(100_000_000, Number(e.target.value) || 0)))}
+                  onChange={(e) => setAmount(Math.max(0, Math.min(100_000_000, Number(e.target.value) || 0)))}
                 />
               </label>
               <label className="block space-y-1.5">
+                <span className="text-[12px] font-medium text-neutral-600">Add every week</span>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step={5}
+                  value={weekly}
+                  onChange={(e) => setWeekly(Math.max(0, Math.min(100_000, Number(e.target.value) || 0)))}
+                />
+              </label>
+              <label className="col-span-2 block space-y-1.5">
                 <span className="flex justify-between text-[12px] font-medium text-neutral-600">
                   <span>Horizon</span>
                   <span className="text-neutral-900">{years} years</span>
                 </span>
-                <input type="range" min={5} max={15} value={years} onChange={(e) => setYears(Number(e.target.value))} className="mt-3 w-full accent-neutral-900" />
+                <input type="range" min={5} max={15} value={years} onChange={(e) => setYears(Number(e.target.value))} className="w-full accent-neutral-900" />
               </label>
+            </div>
+            <div className="flex flex-wrap gap-2 text-[12px]">
+              <span className="self-center text-neutral-500">Starting small?</span>
+              {[
+                { a: 0, w: 10, label: '$10 a week' },
+                { a: 0, w: 25, label: '$25 a week' },
+                { a: 500, w: 50, label: '$500 + $50 a week' },
+                { a: 100000, w: 0, label: '$100k lump sum' },
+              ].map((o) => (
+                <button
+                  key={o.label}
+                  type="button"
+                  onClick={() => {
+                    setAmount(o.a);
+                    setWeekly(o.w);
+                  }}
+                  className={cn('rounded-full border px-3 py-1 font-medium', amount === o.a && weekly === o.w ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-border text-neutral-700 hover:border-neutral-400')}
+                >
+                  {o.label}
+                </button>
+              ))}
             </div>
 
             <div className="space-y-2">
@@ -397,7 +471,9 @@ export default function SimulatorPage() {
           <Card className="space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-[15px] font-semibold text-neutral-900">
-                {usd(amount)} after {years} years
+                {amount > 0 && usd(amount)}
+                {amount > 0 && weekly > 0 && ' + '}
+                {weekly > 0 && `${usd(weekly)} a week`} after {years} years
               </h2>
               <div className="flex rounded-lg border border-border p-0.5" role="tablist" aria-label="Odds">
                 {MODES.map((m) => (
@@ -425,19 +501,24 @@ export default function SimulatorPage() {
             ) : (
               <div className={cn('space-y-4 transition-opacity', busy === 'eval' && 'opacity-60')}>
                 <div className="grid grid-cols-3 gap-3">
-                  <Stat label="Bottom 10%" value={usd(s.p10 * amount)} tone={s.p10 < 1 ? 'bad' : 'good'} sub={`${s.p10 >= 1 ? '+' : ''}${Math.round((s.p10 - 1) * 100)}%`} />
-                  <Stat label="Middle" value={usd(s.p50 * amount)} sub={`${s.p50.toFixed(1)}x`} />
-                  <Stat label="Top 10%" value={usd(s.p90 * amount)} sub={`${s.p90.toFixed(1)}x`} />
+                  <Stat
+                    label="Bottom 10%"
+                    value={usd(s.p10)}
+                    tone={s.p10 < s.invested ? 'bad' : 'good'}
+                    sub={`${s.p10 >= s.invested ? '+' : ''}${Math.round((s.p10 / s.invested - 1) * 100)}%`}
+                  />
+                  <Stat label="Middle" value={usd(s.p50)} sub={`${(s.p50 / s.invested).toFixed(1)}x what you put in`} />
+                  <Stat label="Top 10%" value={usd(s.p90)} sub={`${(s.p90 / s.invested).toFixed(1)}x what you put in`} />
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-[13px]">
                   <p className="rounded-lg bg-neutral-50 px-3 py-2">
-                    <span className="font-semibold tabular-nums text-neutral-900">{pct(s.loss)}</span> <span className="text-neutral-600">chance of ending below {usd(amount)}</span>
+                    <span className="font-semibold tabular-nums text-neutral-900">{pct(s.loss)}</span> <span className="text-neutral-600">chance of ending below the {usd(s.invested)} you put in</span>
                   </p>
                   <p className="rounded-lg bg-neutral-50 px-3 py-2">
-                    <span className="font-semibold tabular-nums text-neutral-900">{pct(s.tenX)}</span> <span className="text-neutral-600">chance of reaching {usd(amount * 10)} (10x)</span>
+                    <span className="font-semibold tabular-nums text-neutral-900">{pct(s.tenX)}</span> <span className="text-neutral-600">chance of reaching {usd(s.invested * 10)} (10x)</span>
                   </p>
                 </div>
-                <FanChart fan={shown.fan} amount={amount} />
+                <FanChart fan={shown.fan} />
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -458,14 +539,21 @@ export default function SimulatorPage() {
                   >
                     <Download className="h-4 w-4" aria-hidden="true" /> Download (CSV)
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void shareResult()}
+                    disabled={stale || busy !== null || sharing}
+                    className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[13px] font-semibold text-neutral-800 hover:border-neutral-400 disabled:opacity-50"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" /> {sharing ? 'Making card…' : 'Share'}
+                  </button>
                 </div>
                 <p className="text-[12px] text-neutral-500">
-                  Line: middle outcome. Shaded: bottom 10% to top 10%. Dashed: what you put in.
+                  Line: middle outcome. Shaded: bottom 10% to top 10%. Dashed: what you put in.{weekly > 0 && ' Deposits are added at the start of each year.'}
                   {other && (
                     <>
                       {' '}
-                      Under {mode === 'optimistic' ? 'the stress test' : 'the base odds'} this mix gives {usd(other.stats.p10 * amount)} / {usd(other.stats.p50 * amount)} /{' '}
-                      {usd(other.stats.p90 * amount)}.
+                      Under {mode === 'optimistic' ? 'the stress test' : 'the base odds'} this mix gives {usd(other.stats.p10)} / {usd(other.stats.p50)} / {usd(other.stats.p90)}.
                     </>
                   )}
                 </p>
@@ -481,7 +569,7 @@ export default function SimulatorPage() {
           onOpenChange={setSaveOpen}
           lines={lines}
           defaultName={mixName}
-          summary={`Simulated ${years}-year range for this mix: ${usd(result.optimistic.stats.p10 * amount)} / ${usd(result.optimistic.stats.p50 * amount)} / ${usd(result.optimistic.stats.p90 * amount)} (base odds).`}
+          summary={`Simulated ${years}-year range for this mix: ${usd(result.optimistic.stats.p10)} / ${usd(result.optimistic.stats.p50)} / ${usd(result.optimistic.stats.p90)} (base odds).`}
         />
       )}
 

@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import type { MixLine } from '@/components/simulator/mix-lines';
 import { usePlan } from '@/components/billing/usePlan';
 import { track } from '@/lib/analytics';
+import { logActivity } from '@/lib/api';
 
 const money = (v: number) => `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
@@ -70,6 +71,7 @@ export function SaveMixDialog({
         id,
         priced.map((l) => ({ ticker: l.ticker, shares: l.shares as number, cost_basis: l.price as number, opened_at: today }))
       );
+      if (res.positions.length > 0) logActivity('simulator_saved', { positions: res.positions.length });
       setDone({
         saved: res.positions.length,
         skipped: [...unpriced.map((l) => `${l.ticker}: no live price`), ...res.skipped.map((s) => `${s.ticker}: ${s.reason}`)],
