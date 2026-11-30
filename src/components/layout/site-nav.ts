@@ -63,6 +63,7 @@ export const PRIVATE_COLUMNS: NavColumn[] = [
     title: 'Plan & account',
     items: [
       { to: '/app/goal', label: '3x Goal Planner', desc: 'What it takes to triple' },
+      { to: '/app/simulator', label: 'Portfolio Simulator', desc: 'Best, middle and worst case for a mix' },
       { to: '/app/temperament', label: 'Investor temperament', desc: 'Your risk profile' },
       { to: '/app/account', label: 'Account settings' },
       { to: '/app/billing', label: 'Plan & billing' },

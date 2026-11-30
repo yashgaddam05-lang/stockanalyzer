@@ -41,6 +41,7 @@ const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
 const BotsPage = lazy(() => import('@/pages/BotsPage'));
 const TemperamentPage = lazy(() => import('@/pages/TemperamentPage'));
 const GoalPage = lazy(() => import('@/pages/GoalPage'));
+const SimulatorPage = lazy(() => import('@/pages/SimulatorPage'));
 const PaperPage = lazy(() => import('@/pages/PaperPage'));
 const BillingPage = lazy(() => import('@/pages/BillingPage'));
 const AdminPage = lazy(() => import('@/pages/AdminPage'));
@@ -148,6 +149,7 @@ export default function App() {
             <Route path="bots" element={<BotsPage />} />
             <Route path="temperament" element={<TemperamentPage />} />
             <Route path="goal" element={<GoalPage />} />
+            <Route path="simulator" element={<SimulatorPage />} />
             <Route path="paper" element={<PaperPage />} />
             <Route path="billing" element={<BillingPage />} />
             <Route path="admin" element={<AdminPage />} />
