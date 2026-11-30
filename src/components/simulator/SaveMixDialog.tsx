@@ -7,6 +7,8 @@ import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, Dial
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { MixLine } from '@/components/simulator/mix-lines';
+import { usePlan } from '@/components/billing/usePlan';
+import { track } from '@/lib/analytics';
 
 const money = (v: number) => `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
@@ -25,6 +27,7 @@ export function SaveMixDialog({
   defaultName: string;
   summary: string;
 }) {
+  const { isPro, loading: planLoading } = usePlan();
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [target, setTarget] = useState<string>('new');
   const [name, setName] = useState(defaultName);
@@ -184,8 +187,15 @@ export function SaveMixDialog({
                 <Link to="/app/portfolios">Open portfolios</Link>
               </Button>
             </>
+          ) : !planLoading && !isPro ? (
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-[13px] text-neutral-600">Saving simulated mixes to portfolios is part of Pro.</p>
+              <Button asChild onClick={() => track('simulator_save_upgrade_click')}>
+                <Link to="/app/billing">Upgrade to Pro</Link>
+              </Button>
+            </div>
           ) : (
-            <Button onClick={() => void save()} disabled={busy || load.state !== 'ready' || priced.length === 0}>
+            <Button onClick={() => void save()} disabled={busy || planLoading || load.state !== 'ready' || priced.length === 0}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               Save {priced.length} position{priced.length === 1 ? '' : 's'}
             </Button>

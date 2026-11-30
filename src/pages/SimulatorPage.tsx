@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { SaveMixDialog } from '@/components/simulator/SaveMixDialog';
 import { useMixLines } from '@/components/simulator/mix-lines';
+import { usePlan } from '@/components/billing/usePlan';
 import { downloadText, mixCsv } from '@/components/simulator/export-mix';
 
 interface ModeResult {
@@ -194,6 +195,7 @@ export default function SimulatorPage() {
   };
 
   const [saveOpen, setSaveOpen] = useState(false);
+  const { isPro, loading: planLoading } = usePlan();
   // Save/download what is on screen: the mix the shown results belong to.
   const resultWeights = result?.weights ?? weights;
   const lines = useMixLines(resultWeights, amount);
@@ -446,7 +448,7 @@ export default function SimulatorPage() {
                     disabled={stale || busy !== null}
                     className="flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[13px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
                   >
-                    <FolderPlus className="h-4 w-4" aria-hidden="true" /> Save to portfolio
+                    <FolderPlus className="h-4 w-4" aria-hidden="true" /> Save to portfolio{!isPro && !planLoading && <span className="ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider">Pro</span>}
                   </button>
                   <button
                     type="button"
