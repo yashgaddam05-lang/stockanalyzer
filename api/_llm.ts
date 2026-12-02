@@ -1,6 +1,8 @@
 // LLM access for the assistant, through OpenRouter so models can be switched (and later assigned per plan) without
 // code changes. Plain fetch against the OpenAI-compatible chat completions endpoint; no SDK.
 
+import { bedrockComplete, bedrockConfigured, bedrockStream, toBedrockModel, type BedrockRequest } from './_bedrock.js';
+
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
 /** Who is asking. Plans (packages with their own models) come later; today every signed-in user is a member. */
@@ -137,6 +139,23 @@ export type StreamHandlers = {
  * arrives (credits, rate limit, outage), the same request runs on the free models; the user sees the same answer flow.
  */
 export async function streamChat(req: ChatRequest, handlers: StreamHandlers): Promise<string | null> {
+  const viaBedrock = bedrockRequest(req);
+  if (viaBedrock) {
+    let bedrockStarted = false;
+    try {
+      return await bedrockStream(viaBedrock, {
+        onText: (text) => {
+          bedrockStarted = true;
+          handlers.onText(text);
+        },
+        onWorking: handlers.onWorking,
+        onUsage: req.onUsage,
+      });
+    } catch (error) {
+      if (bedrockStarted) throw new LlmError((error as Error)?.message ?? 'Bedrock stream failed', 502);
+      console.warn('bedrock unavailable, using OpenRouter', (error as Error)?.message ?? error);
+    }
+  }
   let started = false;
   const tracked: StreamHandlers = {
     ...handlers,
@@ -155,6 +174,14 @@ export async function streamChat(req: ChatRequest, handlers: StreamHandlers): Pr
 }
 
 export { shouldUseFree };
+
+/** Claude on Bedrock first when it is switched on and the answer needs no live web search (Bedrock has none). */
+function bedrockRequest(req: ChatRequest): BedrockRequest | null {
+  if (req.free || req.webSearch || !bedrockConfigured()) return null;
+  const models = (req.models?.length ? req.models : modelsFor(req.tier)).map(toBedrockModel).filter((m): m is string => Boolean(m));
+  if (!models.length) return null;
+  return { models, system: req.system, messages: req.messages, maxTokens: req.maxTokens, effort: req.effort, signal: req.signal };
+}
 
 async function streamOnce(req: ChatRequest, handlers: StreamHandlers): Promise<string | null> {
   const response = await post(req, true, req.signal);
@@ -221,6 +248,15 @@ async function streamOnce(req: ChatRequest, handlers: StreamHandlers): Promise<s
 
 /** One-shot completion (summaries). */
 export async function completeChat(req: ChatRequest): Promise<string> {
+  const viaBedrock = bedrockRequest(req);
+  if (viaBedrock) {
+    try {
+      const text = await bedrockComplete(viaBedrock, req.onUsage);
+      if (text) return text;
+    } catch (error) {
+      console.warn('bedrock unavailable, using OpenRouter', (error as Error)?.message ?? error);
+    }
+  }
   let response: Response;
   try {
     response = await post(req, false);
