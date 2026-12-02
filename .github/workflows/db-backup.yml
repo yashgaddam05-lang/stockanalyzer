@@ -1,0 +1,91 @@
+# Nightly copy of the Supabase database into AWS S3, then a test restore into a throwaway Postgres to prove the copy works.
+# Needs: repo secret SUPABASE_DB_URL (Supabase > Project Settings > Database > session pooler URI, with password)
+#        repo variables AWS_BACKUP_ROLE_ARN and AWS_BACKUP_BUCKET (created by scripts/aws/setup.sh). No AWS keys: GitHub OIDC.
+name: db-backup
+
+on:
+  schedule:
+    - cron: '30 7 * * *' # 07:30 UTC daily, after the nightly data refresh
+  workflow_dispatch:
+
+permissions:
+  id-token: write # GitHub OIDC -> AWS role
+  contents: read
+
+concurrency: db-backup
+
+jobs:
+  backup:
+    # Skipped until scripts/aws/setup.sh has run and the repo variable is set.
+    if: vars.AWS_BACKUP_BUCKET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore-test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BUCKET: ${{ vars.AWS_BACKUP_BUCKET }}
+      AWS_REGION: us-east-1
+    steps:
+      - name: Check configuration
+        run: |
+          test -n "$DB_URL" || { echo "::error::Repo secret SUPABASE_DB_URL is missing"; exit 1; }
+          test -n "$BUCKET" || { echo "::error::Repo variable AWS_BACKUP_BUCKET is missing"; exit 1; }
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Install Postgres 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump roles, schema and data (Supabase's documented backup method)
+        run: |
+          mkdir dump
+          supabase db dump --db-url "$DB_URL" -f dump/roles.sql --role-only
+          supabase db dump --db-url "$DB_URL" -f dump/schema.sql
+          supabase db dump --db-url "$DB_URL" -f dump/data.sql --use-copy --data-only
+          # Row counts at dump time, for the restore check below.
+          psql "$DB_URL" -Atc "select 'stocks', count(*) from public.stocks union all select 'users', count(*) from auth.users" > dump/counts.txt
+          cat dump/counts.txt
+          ls -la dump
+
+      - name: Test restore into a throwaway Postgres 17
+        env:
+          PGPASSWORD: restore-test
+        run: |
+          R="postgresql://postgres:restore-test@localhost:5432/postgres"
+          # Supabase-managed schemas the dump expects to exist.
+          psql "$R" -v ON_ERROR_STOP=0 -q -c "create schema if not exists auth; create schema if not exists storage; create schema if not exists extensions; create role anon; create role authenticated; create role service_role; create role supabase_admin; create role authenticator;" || true
+          psql "$R" -q -f dump/roles.sql > /dev/null 2>restore-roles.log || true
+          psql "$R" -q -f dump/schema.sql > /dev/null 2>restore-schema.log || true
+          psql "$R" -q -f dump/data.sql > /dev/null 2>restore-data.log || true
+          want=$(grep '^stocks|' dump/counts.txt | cut -d'|' -f2)
+          got=$(psql "$R" -Atc "select count(*) from public.stocks" 2>/dev/null || echo 0)
+          echo "public.stocks rows: dump=$want restored=$got"
+          test "$got" -gt 0 && test "$got" -eq "$want" || { echo "::error::Restore check failed"; tail -20 restore-*.log; exit 1; }
+          echo "RESTORE_OK=$got" >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BACKUP_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Upload to S3
+        run: |
+          stamp=$(date -u +%Y-%m-%dT%H%MZ)
+          tar -czf "3xhunter-db-$stamp.tar.gz" -C dump .
+          aws s3 cp "3xhunter-db-$stamp.tar.gz" "s3://$BUCKET/daily/" --only-show-errors
+          # First of the month: also keep a long-lived monthly copy.
+          if [ "$(date -u +%d)" = "01" ]; then aws s3 cp "3xhunter-db-$stamp.tar.gz" "s3://$BUCKET/monthly/" --only-show-errors; fi
+          echo "Uploaded 3xhunter-db-$stamp.tar.gz ($(du -h 3xhunter-db-$stamp.tar.gz | cut -f1)), restore check passed with $RESTORE_OK stock rows" >> "$GITHUB_STEP_SUMMARY"
