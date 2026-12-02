@@ -1,6 +1,8 @@
 // Product knowledge for the in-app research assistant (signed in and signed out). Mirrors the Methodology page and app navigation;
 // update both together when the model or the app changes. The Vapi voice agent is built from this too: api/_vapi.ts syncs it to Vapi daily.
 
+import { CONTACT_KNOWLEDGE } from '../src/lib/contact.js';
+
 export const ASSISTANT_KNOWLEDGE = `
 # 3x Hunter: what it is
 3x Hunter is an educational stock research app. It scores US-listed stocks (the S&P 500 plus curated growth names,
@@ -109,7 +111,7 @@ predict future returns.
 - Track record (/track-record): what following the 3x score every quarter since 2016 would have done, rebuilt from data
   available at the time (point-in-time S&P 500 members), compared with holding the S&P 500.
 - Legal (/legal/disclaimer, /legal/terms, /legal/privacy). Sign up (/signup), log in (/login), password reset.
-- Accounts: email and password, a one-time email code, or Google. Users can ask to have their account and data deleted.
+- Accounts: email and password, a one-time email code, or Google. Users can ask to have their account and data deleted by emailing customer care.
 - Installable app: 3x Hunter can be installed on phone or desktop ("Install app" button).
 
 # More signed-in features
@@ -136,4 +138,6 @@ predict future returns.
   (/app/data-health): freshness and coverage of the data.
 - Research assistant (this chat): signed-in users get full stock and portfolio analysis that reads their saved
   profile and portfolios, uses live web data, and remembers summaries of their earlier chats in their own account.
+
+${CONTACT_KNOWLEDGE}
 `.trim();

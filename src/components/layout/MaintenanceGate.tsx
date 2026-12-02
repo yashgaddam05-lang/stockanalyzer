@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Wrench } from 'lucide-react';
 import { getSiteStatus } from '@/lib/api';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 import { usePlan } from '@/components/billing/usePlan';
 
 /** Staging and local builds never show the maintenance page, so changes can be tested while production is down. */
@@ -40,7 +41,7 @@ export function MaintenanceGate({ children }: { children: ReactNode }) {
         </span>
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">We&apos;ll be back soon</h1>
         <p className="text-sm leading-relaxed text-neutral-600">{maintenance.message}</p>
-        <p className="text-[12px] text-neutral-400">Your watchlists, portfolios and settings are safe. Questions? customercare@3xhunter.com</p>
+        <p className="text-[12px] text-neutral-400">Your watchlists, portfolios and settings are safe. Questions? {SUPPORT_EMAIL}</p>
       </div>
     </main>
   );

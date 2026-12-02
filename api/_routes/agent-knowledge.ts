@@ -2,6 +2,7 @@ import { sendMethodNotAllowed, supabase, type ApiRequest, type ApiResponse } fro
 import { ASSISTANT_KNOWLEDGE } from '../_assistant-knowledge.js';
 import { PLAN_PRICES } from '../_plan.js';
 import { CREDIT_PACK, LEVELS } from '../_ai.js';
+import { CONTACT } from '../../src/lib/contact.js';
 
 // GET /api/agent-knowledge -> live product facts for external agents (the Vapi voice agent).
 // Public, product info only (no user data). Built from the same knowledge the in-app assistant uses,
@@ -35,7 +36,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       `Credit pack: ${CREDIT_PACK.credits} credits for ${usd(CREDIT_PACK.amount)}. No credit card needed for Free.`,
     `- Stocks tracked right now: ${total.count ?? 'about 560'}.`,
     latest.data?.last_refreshed_at ? `- Most recent data refresh: ${latest.data.last_refreshed_at}.` : '',
-    '- Website: 3xhunter.com. Support email: customercare@3xhunter.com.',
+    `- Website: 3xhunter.com. Support email: ${CONTACT.support.email}. General: ${CONTACT.general.email}. Founder: ${CONTACT.founder.email}.`,
   ]
     .filter(Boolean)
     .join('\n');

@@ -3,10 +3,11 @@ import { NavLink } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useDocumentTitle } from '@/components/marketing/useDocumentTitle';
 import { cn } from '@/lib/utils';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 export type LegalDoc = 'disclaimer' | 'terms' | 'privacy';
 
-const CONTACT_EMAIL = 'customercare@3xhunter.com';
+const CONTACT_EMAIL = SUPPORT_EMAIL;
 const LAST_UPDATED = 'November 13, 2026';
 
 interface Section {
@@ -141,7 +142,7 @@ const DOCS: Record<LegalDoc, DocContent> = {
       {
         heading: 'Retention and deletion',
         body: [
-          'We keep your data while your account is active. You can request deletion of your account at any time by contacting us. Deleting your account also deletes its watchlists, notes, alerts, alert notifications and simulated portfolio positions.',
+          `We keep your data while your account is active. You can request deletion of your account at any time by emailing ${CONTACT_EMAIL}. Deleting your account also deletes its watchlists, notes, alerts, alert notifications and simulated portfolio positions.`,
         ],
       },
       {

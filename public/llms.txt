@@ -19,3 +19,9 @@ The full methodology is published as an Open Knowledge Format (OKF v0.3) bundle:
 - [Track record](https://3xhunter.com/track-record)
 - [News desk](https://3xhunter.com/news)
 - [Pricing](https://3xhunter.com/pricing)
+
+## Contact
+
+- Customer care (accounts, billing, bugs, data deletion): customercare@3xhunter.com
+- General (feedback, partnerships, press): mailto@3xhunter.com
+- Founder: yash.gaddam@3xhunter.com

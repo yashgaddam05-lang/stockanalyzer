@@ -76,9 +76,11 @@ SIGNUP PROCESS:
 3. Answer a short setup about your goal, experience, risk comfort and a few stocks you follow, and your dashboard is
    personalized. Upgrade to Pro anytime from Plan and billing.
 
-SUPPORT CONTACT:
-customercare@3xhunter.com (say "customer care at three-ex hunter dot com"). Inside the app, the chat assistant
-answers how-to questions instantly.
+CONTACT THE TEAM (pick the one that fits the caller):
+- Account, billing, login, bugs, deleting data: customercare@3xhunter.com (say "customer care at three-ex hunter dot com").
+- Feedback, partnerships, press, anything else: mailto@3xhunter.com (say "mail-to at three-ex hunter dot com").
+- The founder directly: yash.gaddam@3xhunter.com (say "yash dot gaddam at three-ex hunter dot com").
+If unsure, give customer care. Inside the app, the chat assistant answers how-to questions instantly.
 
 FREQUENT QUESTIONS:
 

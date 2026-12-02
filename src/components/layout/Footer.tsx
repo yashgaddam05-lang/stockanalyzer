@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Separator } from '@/components/ui/separator';
+import { CONTACT_LIST } from '@/lib/contact';
 
 export function Footer() {
   return (
@@ -23,6 +24,17 @@ export function Footer() {
               Privacy
             </Link>
           </nav>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground" aria-label="Contact">
+            <span className="font-medium text-neutral-700">Contact</span>
+            {CONTACT_LIST.map((c) => (
+              <span key={c.email}>
+                {c.label}:{' '}
+                <a href={`mailto:${c.email}`} className="text-neutral-700 underline underline-offset-2 hover:text-neutral-900">
+                  {c.email}
+                </a>
+              </span>
+            ))}
+          </div>
         </div>
         <span className="text-[11px] text-muted-foreground/60 font-medium">3x Hunter</span>
       </div>

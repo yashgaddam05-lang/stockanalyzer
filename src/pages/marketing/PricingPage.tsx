@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { ComplianceNote } from '@/components/marketing/ComplianceNote';
 import { useDocumentTitle } from '@/components/marketing/useDocumentTitle';
 import { cn } from '@/lib/utils';
+import { CONTACT } from '@/lib/contact';
 
 type Feature = { label: string; isNew?: boolean };
 
@@ -80,7 +81,11 @@ const FAQ = [
   },
   {
     q: 'Can I delete my account?',
-    a: 'Yes. Contact us and we will delete your account and associated watchlists. See the privacy policy for details.',
+    a: `Yes. Email ${CONTACT.support.email} and we will delete your account and associated watchlists. See the privacy policy for details.`,
+  },
+  {
+    q: 'How do I reach the team?',
+    a: `Account, billing or login help: ${CONTACT.support.email}. Feedback, partnerships and press: ${CONTACT.general.email}. To reach the founder directly: ${CONTACT.founder.email}.`,
   },
 ];
 
