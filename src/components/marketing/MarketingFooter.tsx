@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { TrendingUp } from 'lucide-react';
+import { CONTACT_LIST } from '@/lib/contact';
 
 const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
   {
@@ -36,7 +37,7 @@ export function MarketingFooter() {
   return (
     <footer className="site-footer border-t-4 border-[hsl(var(--racing))] bg-[hsl(var(--ink))] text-neutral-300">
       <div className="mx-auto max-w-6xl px-4 py-12 sm:px-8">
-        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
+        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1.4fr]">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-neutral-900">
@@ -63,6 +64,20 @@ export function MarketingFooter() {
               </ul>
             </nav>
           ))}
+
+          <div className="space-y-3" aria-label="Contact">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[hsl(var(--bronze))]">Contact</p>
+            <ul className="space-y-2">
+              {CONTACT_LIST.map((c) => (
+                <li key={c.email}>
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">{c.label}</p>
+                  <a href={`mailto:${c.email}`} className="break-all text-[13px] text-neutral-300 transition-colors hover:text-white">
+                    {c.email}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
 
         <div className="mt-12 space-y-2 border-t border-white/10 pt-6">

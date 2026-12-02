@@ -2,6 +2,7 @@ import { Suspense, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Loader2, TrendingUp } from 'lucide-react';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 function AuthFallback() {
   return (
@@ -42,6 +43,12 @@ export function AuthLayoutFrame({ children }: { children: ReactNode }) {
             Disclaimer
           </Link>
         </nav>
+        <p className="mt-2">
+          Trouble signing in?{' '}
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="underline underline-offset-2 hover:text-neutral-900">
+            {SUPPORT_EMAIL}
+          </a>
+        </p>
       </footer>
     </div>
   );
