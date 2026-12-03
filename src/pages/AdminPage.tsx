@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { GrowthAdmin } from '@/components/growth/GrowthAdmin';
+import { SocialAdmin } from '@/components/social/SocialAdmin';
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '--');
 
@@ -125,6 +126,8 @@ export default function AdminPage() {
       </div>
 
       <GrowthAdmin />
+
+      <SocialAdmin />
 
       {ai && (
         <Card className="space-y-4 p-5">

@@ -635,6 +635,56 @@ export function sendTestEmail(): Promise<{ configured: boolean; sent: boolean; t
   return request('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'test-email' }) });
 }
 
+// ---------- Social autoposting (admins only) ----------
+
+export interface SocialPlatformResult { platform: string; status: string; url?: string | null; error?: string | null }
+export interface SocialPost {
+  id: number;
+  created_at: string;
+  slot: string;
+  status: 'draft' | 'publishing' | 'published' | 'partial' | 'failed' | 'skipped';
+  kicker: string | null;
+  headline: string | null;
+  x_text: string | null;
+  ig_caption: string | null;
+  source_title: string | null;
+  source_url: string | null;
+  source_publisher: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  ai_cost_usd: number;
+  x_fee_usd: number;
+  zernio_post_id: string | null;
+  platforms: SocialPlatformResult[];
+  error: string | null;
+  published_at: string | null;
+}
+export interface SocialAdminData {
+  posts: SocialPost[];
+  month: {
+    published: number;
+    partial: number;
+    failed: number;
+    ai_cost_usd: number;
+    x_fees_usd: number;
+    tokens: number;
+    by_model: { model: string; posts: number; tokens: number; cost: number }[];
+  };
+  enabled: boolean;
+  configured: boolean;
+  accounts: { twitter: string | null; instagram: string | null } | null;
+  zernioError: string | null;
+}
+
+export function getSocialAdmin(): Promise<SocialAdminData> {
+  return request<SocialAdminData>('/api/social');
+}
+
+export function socialAction(action: 'preview' | 'publish' | 'retry' | 'discard' | 'switch', extra: { id?: number; enabled?: boolean } = {}): Promise<{ post?: SocialPost; enabled?: boolean }> {
+  return request('/api/social', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
+}
+
 export function getAdminStats(): Promise<AdminStats> {
   return request<AdminStats>('/api/admin');
 }

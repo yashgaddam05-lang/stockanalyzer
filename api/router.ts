@@ -34,6 +34,7 @@ const ROUTES: Record<string, Handler> = {
   'admin': async (req, res) => (await import('./_routes/admin.js')).default(req, res),
   'agent-knowledge': async (req, res) => (await import('./_routes/agent-knowledge.js')).default(req, res),
   'status': async (req, res) => (await import('./_routes/status.js')).default(req, res),
+  'social': async (req, res) => (await import('./_routes/social.js')).default(req, res),
   'brokerage': async (req, res) => (await import('./_routes/brokerage.js')).default(req, res),
   'billing': async (req, res) => (await import('./_routes/billing.js')).default(req, res),
   'assistant': async (req, res) => (await import('./_routes/assistant.js')).default(req, res),

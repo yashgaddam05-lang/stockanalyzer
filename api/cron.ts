@@ -15,11 +15,12 @@ import { refreshPaperPrices } from './_paper.js';
 import { runPaperAlerts, runWeeklyDigest } from './_paper-notify.js';
 import { brokerageConfigured, syncStaleLinks } from './_brokerage.js';
 import { syncVapi } from './_vapi.js';
+import { runSocial } from './_social.js';
 
-const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi'] as const;
+const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social'] as const;
 type CronJob = (typeof JOBS)[number];
 
-const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi'>, string> = {
+const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social'>, string> = {
   market: 'refresh-market',
   filings: 'refresh-filings',
   'smart-money': 'refresh-smart-money',
@@ -47,7 +48,7 @@ function anonKey(): string | undefined {
 
 type EdgeOutcome = { ok: boolean; result: unknown };
 
-async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi'>): Promise<EdgeOutcome> {
+async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social'>): Promise<EdgeOutcome> {
   const startedAt = new Date();
   const name = EDGE_FUNCTIONS[job];
   const controller = new AbortController();
@@ -131,6 +132,13 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       // Keeps the Vapi voice agent's prompt in step with the site's product knowledge.
       const result = await syncVapi();
       response.status(200).json({ job, ok: !result.error, result });
+      return;
+    }
+    if (job === 'social') {
+      // Twice-daily market-news post to Instagram + X through Zernio (off until switched on in admin).
+      const slot = getQueryValue(request, 'slot') === 'evening' ? 'evening' : 'morning';
+      const result = await runSocial(slot);
+      response.status(200).json({ job, ok: true, result: { ran: result.ran, reason: result.reason, id: result.post?.id, status: result.post?.status } });
       return;
     }
     if (job === 'brokerage') {
