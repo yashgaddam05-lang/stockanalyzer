@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  3x Hunter CI/CD on AWS - CodePipeline (V2) watches GitHub main, CodeBuild runs the site quality gate and agent tests,
+  packages the agents Lambda and deploys infra/agents.yaml through a least-privilege CloudFormation role, then smoke-tests it.
+
+Parameters:
+  ConnectionArn: { Type: String, Description: CodeConnections ARN for GitHub (Developer Tools > Connections) }
+  RepositoryId: { Type: String, Default: yashgaddam05-lang/stockanalyzer }
+  BranchName: { Type: String, Default: main }
+  AlertEmail: { Type: String, Description: Email for pipeline failures and agent alarms }
+
+Resources:
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 3xhunter-artifacts-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true }
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }, BucketKeyEnabled: true }] }
+      LifecycleConfiguration: { Rules: [{ Id: expire-30d, Status: Enabled, ExpirationInDays: 30 }] }
+
+  # CloudFormation deploys the agents stack with this role only (CodeBuild just passes it).
+  CfnDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: 3xhunter-cfn-deploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: cloudformation.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: deploy-agents-stack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:*]
+                Resource: [!Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:3xhunter-agents*']
+              - Effect: Allow
+                Action: [iam:CreateRole, iam:DeleteRole, iam:GetRole, iam:UpdateRole, iam:TagRole, iam:UntagRole, iam:PassRole,
+                         iam:AttachRolePolicy, iam:DetachRolePolicy, iam:PutRolePolicy, iam:DeleteRolePolicy, iam:GetRolePolicy,
+                         iam:UpdateAssumeRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies]
+                Resource: [!Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-agents-lambda', !Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-bedrock']
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:DeleteLogGroup, logs:PutRetentionPolicy, logs:DescribeLogGroups, logs:TagResource, logs:ListTagsForResource]
+                Resource: '*'
+              - Effect: Allow
+                Action: [sns:CreateTopic, sns:DeleteTopic, sns:Subscribe, sns:Unsubscribe, sns:GetTopicAttributes, sns:SetTopicAttributes, sns:TagResource, sns:ListSubscriptionsByTopic, sns:GetSubscriptionAttributes]
+                Resource: !Sub 'arn:aws:sns:${AWS::Region}:${AWS::AccountId}:3xhunter-alerts'
+              - Effect: Allow
+                Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:DescribeAlarms, cloudwatch:TagResource,
+                         cloudwatch:PutDashboard, cloudwatch:DeleteDashboards, cloudwatch:GetDashboard]
+                Resource: '*'
+              - Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub '${ArtifactBucket.Arn}/*'
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: 3xhunter-codebuild
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: build-and-deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents], Resource: '*' }
+              - { Effect: Allow, Action: [s3:GetObject, s3:PutObject, s3:GetObjectVersion, s3:GetBucketLocation, s3:ListBucket], Resource: [!GetAtt ArtifactBucket.Arn, !Sub '${ArtifactBucket.Arn}/*'] }
+              - Effect: Allow
+                Action: [cloudformation:CreateChangeSet, cloudformation:ExecuteChangeSet, cloudformation:DescribeChangeSet, cloudformation:DeleteChangeSet,
+                         cloudformation:DescribeStacks, cloudformation:DescribeStackEvents, cloudformation:GetTemplateSummary, cloudformation:CreateStack, cloudformation:UpdateStack]
+                Resource: [!Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/3xhunter-agents/*', !Sub 'arn:aws:cloudformation:${AWS::Region}:aws:transform/*']
+              - { Effect: Allow, Action: [cloudformation:ValidateTemplate], Resource: '*' }
+              - { Effect: Allow, Action: [iam:PassRole], Resource: !GetAtt CfnDeployRole.Arn }
+              - { Effect: Allow, Action: [lambda:InvokeFunction], Resource: !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:3xhunter-agents' }
+              - { Effect: Allow, Action: [codeconnections:UseConnection, codestar-connections:UseConnection], Resource: !Ref ConnectionArn }
+
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: 3xhunter-build
+      Description: Quality gate (build, typecheck, lint, API import check, agent tests) and agents deploy
+      ServiceRole: !GetAtt BuildRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: buildspec.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      TimeoutInMinutes: 20
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL # free tier: 100 build minutes a month
+        Image: aws/codebuild/amazonlinux2-x86_64-standard:5.0
+        EnvironmentVariables:
+          - { Name: ARTIFACT_BUCKET, Value: !Ref ArtifactBucket }
+          - { Name: CFN_ROLE_ARN, Value: !GetAtt CfnDeployRole.Arn }
+          - { Name: ALERT_EMAIL, Value: !Ref AlertEmail }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: /3xhunter/codebuild } }
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: 3xhunter-codepipeline
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: codepipeline.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: run-pipeline
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: [s3:GetObject, s3:PutObject, s3:GetObjectVersion, s3:GetBucketVersioning, s3:GetBucketLocation, s3:ListBucket], Resource: [!GetAtt ArtifactBucket.Arn, !Sub '${ArtifactBucket.Arn}/*'] }
+              - { Effect: Allow, Action: [codebuild:StartBuild, codebuild:BatchGetBuilds], Resource: !GetAtt BuildProject.Arn }
+              - { Effect: Allow, Action: [codeconnections:UseConnection, codestar-connections:UseConnection], Resource: !Ref ConnectionArn }
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: 3xhunter
+      PipelineType: V2
+      ExecutionMode: QUEUED
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      Triggers:
+        - ProviderType: CodeStarSourceConnection
+          GitConfiguration:
+            SourceActionName: GitHub
+            Push: [{ Branches: { Includes: [!Ref BranchName] } }]
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: '1' }
+              Configuration: { ConnectionArn: !Ref ConnectionArn, FullRepositoryId: !Ref RepositoryId, BranchName: !Ref BranchName, OutputArtifactFormat: CODEBUILD_CLONE_REF, DetectChanges: true }
+              OutputArtifacts: [{ Name: Source }]
+        - Name: Test-and-Deploy
+          Actions:
+            - Name: Build-Test-Deploy
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
+              Configuration: { ProjectName: !Ref BuildProject }
+              InputArtifacts: [{ Name: Source }]
+
+  PipelineAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: 3xhunter-pipeline-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  PipelineAlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref PipelineAlerts]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: codestar-notifications.amazonaws.com }, Action: sns:Publish, Resource: !Ref PipelineAlerts }]
+  PipelineFailureRule:
+    Type: AWS::CodeStarNotifications::NotificationRule
+    Properties:
+      Name: 3xhunter-pipeline-failed
+      DetailType: BASIC
+      Resource: !Sub 'arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:${Pipeline}'
+      EventTypeIds: [codepipeline-pipeline-pipeline-execution-failed]
+      Targets: [{ TargetType: SNS, TargetAddress: !Ref PipelineAlerts }]
+
+Outputs:
+  PipelineName: { Value: !Ref Pipeline }
+  ArtifactBucketName: { Value: !Ref ArtifactBucket }

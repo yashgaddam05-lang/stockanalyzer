@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  3x Hunter agents - orchestrator Lambda (Claude Opus 5.5 on Bedrock) with specialist agents, IAM-only Function URL
+  with response streaming, X-Ray tracing, CloudWatch alarms and dashboard. Deployed by the 3xhunter pipeline.
+
+Parameters:
+  ArtifactBucket: { Type: String, Description: S3 bucket holding the Lambda zip }
+  ArtifactKey: { Type: String, Description: S3 key of the Lambda zip }
+  Version: { Type: String, Default: manual, Description: Git commit deployed }
+  AlertEmail: { Type: String, Description: Email for alarm notifications (confirm the AWS email once) }
+  SiteRoleName: { Type: String, Default: 3xhunter-bedrock, Description: IAM role the live site (Vercel) assumes }
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/3xhunter-agents
+      RetentionInDays: 30
+
+  AgentsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: 3xhunter-agents-lambda
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+      Policies:
+        - PolicyName: claude-on-bedrock
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [bedrock-mantle:CreateInference, bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource: '*'
+
+  AgentsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: 3xhunter-agents
+      Description: 3x Hunter research orchestrator and specialist agents
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 1024
+      Timeout: 300
+      Role: !GetAtt AgentsRole.Arn
+      Code: { S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey }
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          API_BASE: https://3xhunter.com
+          BEDROCK_REGION: !Ref AWS::Region
+          AGENTS_VERSION: !Ref Version
+          NODE_OPTIONS: --enable-source-maps
+
+  AgentsUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !Ref AgentsFunction
+      AuthType: AWS_IAM
+      InvokeMode: RESPONSE_STREAM
+
+  # Only the live site's role may call the agents (function URLs need both permissions).
+  SiteInvokeUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AgentsFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: !Sub arn:aws:iam::${AWS::AccountId}:role/${SiteRoleName}
+      FunctionUrlAuthType: AWS_IAM
+  SiteInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AgentsFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub arn:aws:iam::${AWS::AccountId}:role/${SiteRoleName}
+  SiteRolePolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref SiteRoleName
+      PolicyName: invoke-3xhunter-agents
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [lambda:InvokeFunctionUrl, lambda:InvokeFunction]
+            Resource: !GetAtt AgentsFunction.Arn
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: 3xhunter-alerts
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  ErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 3xhunter-agents-errors
+      AlarmDescription: The agents Lambda threw errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AgentsFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  SlowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 3xhunter-agents-slow
+      AlarmDescription: Agent answers are taking over 2 minutes (p90)
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions: [{ Name: FunctionName, Value: !Ref AgentsFunction }]
+      ExtendedStatistic: p90
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 120000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: 3xhunter
+      DashboardBody: !Sub |
+        {"widgets":[
+          {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"Agent runs and errors","region":"${AWS::Region}","stat":"Sum","period":300,
+            "metrics":[["AWS/Lambda","Invocations","FunctionName","${AgentsFunction}"],[".","Errors",".","."],[".","Throttles",".","."]]}},
+          {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"Answer time (ms)","region":"${AWS::Region}","period":300,
+            "metrics":[["AWS/Lambda","Duration","FunctionName","${AgentsFunction}",{"stat":"p50"}],["...",{"stat":"p90"}]]}},
+          {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"title":"Bedrock tokens","region":"${AWS::Region}","stat":"Sum","period":3600,
+            "metrics":[["AWS/Bedrock","InputTokenCount"],[".","OutputTokenCount"]]}},
+          {"type":"log","x":12,"y":6,"width":12,"height":6,"properties":{"title":"Agent errors","region":"${AWS::Region}",
+            "query":"SOURCE '/aws/lambda/3xhunter-agents' | fields @timestamp, @message | filter @message like /failed|ERROR/ | sort @timestamp desc | limit 20"}}
+        ]}
+
+Outputs:
+  FunctionName: { Value: !Ref AgentsFunction }
+  FunctionUrl: { Value: !GetAtt AgentsUrl.FunctionUrl }
+  AlertsTopicArn: { Value: !Ref AlertsTopic }

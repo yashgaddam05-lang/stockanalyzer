@@ -29,3 +29,7 @@ scripts/allocations/data/
 
 # Generated OKF bundle (scripts/okf)
 public/okf/
+
+# agents Lambda build output
+agents/dist
+agents/agents.zip

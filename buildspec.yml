@@ -1,0 +1,38 @@
+# AWS CodeBuild: same gate as local "Verify before done", then package and deploy the agents Lambda.
+version: 0.2
+env:
+  shell: bash
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - npm ci --no-audit --no-fund
+  pre_build:
+    commands:
+      - npm run build
+      - npm run typecheck
+      - npm run lint
+      - npx tsc --noEmit --module nodenext --moduleResolution nodenext --skipLibCheck --strict api/*.ts api/_routes/*.ts
+      - npx tsc -p agents/tsconfig.json
+      - npx tsx --test agents/test/*.test.ts
+  build:
+    commands:
+      - VERSION=$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c1-7)
+      - npx esbuild agents/src/handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=agents/dist/index.mjs --banner:js="import { createRequire } from 'module'; const require = createRequire(import.meta.url);" --log-level=warning
+      - (cd agents/dist && zip -q ../agents.zip index.mjs)
+      - aws s3 cp agents/agents.zip "s3://$ARTIFACT_BUCKET/agents/$VERSION.zip" --only-show-errors
+      - aws cloudformation validate-template --template-body file://infra/agents.yaml > /dev/null
+      - >-
+        aws cloudformation deploy --stack-name 3xhunter-agents --template-file infra/agents.yaml
+        --role-arn "$CFN_ROLE_ARN" --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset
+        --parameter-overrides ArtifactBucket="$ARTIFACT_BUCKET" ArtifactKey="agents/$VERSION.zip" Version="$VERSION" AlertEmail="$ALERT_EMAIL"
+  post_build:
+    commands:
+      - |
+        if [ "$CODEBUILD_BUILD_SUCCEEDING" = "1" ]; then
+          aws lambda invoke --function-name 3xhunter-agents --cli-binary-format raw-in-base64-out \
+            --payload '{"requestContext":{"http":{"method":"GET"}}}' /tmp/health.json > /dev/null
+          cat /tmp/health.json; echo
+          grep -q '"ok":true' /tmp/health.json && grep -q "\"version\":\"$VERSION\"" /tmp/health.json || { echo "Smoke test failed"; exit 1; }
+        fi
