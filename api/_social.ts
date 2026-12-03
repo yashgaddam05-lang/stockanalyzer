@@ -154,25 +154,33 @@ export async function createDraft(slot: Slot): Promise<SocialPost> {
   const stories = await candidateStories();
   if (!stories.length) return insertRow({ slot, status: 'skipped', error: 'No fresh market stories in the last 18 hours.' });
   const list = stories.map((s, i) => `${i + 1}. ${s.title} (${s.publisher}${s.tickers.length ? `; ${s.tickers.join(', ')}` : ''})`).join('\n');
-  let usage: Usage = {};
+  const ask = `${slot === 'evening' ? 'Evening post: favour what moved today.' : 'Morning post: favour what will move today.'}\n\nStories:\n${list}`;
+  // Two tries: reasoning models (incl. the free fallbacks) sometimes spend the budget thinking or wrap the JSON in prose.
+  let total: Usage = {};
+  let w: Written | null = null;
   let text = '';
-  try {
-    text = await completeChat({
-      tier: 'member',
-      models: WRITER_MODELS,
-      system: [{ text: SYSTEM }],
-      messages: [{ role: 'user', content: `${slot === 'evening' ? 'Evening post: favour what moved today.' : 'Morning post: favour what will move today.'}\n\nStories:\n${list}` }],
-      maxTokens: 1200,
-      effort: 'low',
-      onUsage: (u) => (usage = u),
-    });
-  } catch (error) {
-    return insertRow({ slot, status: 'failed', error: `Writer failed: ${(error as Error).message}`.slice(0, 500) });
+  for (let attempt = 0; attempt < 2 && !w; attempt++) {
+    let usage: Usage = {};
+    try {
+      text = await completeChat({
+        tier: 'member',
+        models: WRITER_MODELS,
+        system: [{ text: SYSTEM }],
+        messages: attempt === 0 ? [{ role: 'user', content: ask }] : [{ role: 'user', content: ask }, { role: 'assistant', content: text.slice(0, 2000) || '(no reply)' }, { role: 'user', content: 'Reply with the JSON object only, nothing else.' }],
+        maxTokens: 4000,
+        effort: 'low',
+        onUsage: (u) => (usage = u),
+      });
+    } catch (error) {
+      if (attempt === 1) return insertRow({ slot, status: 'failed', error: `Writer failed: ${(error as Error).message}`.slice(0, 500), ...costFields(total) });
+      continue;
+    }
+    total = { model: usage.model ?? total.model, inputTokens: (total.inputTokens ?? 0) + (usage.inputTokens ?? 0), outputTokens: (total.outputTokens ?? 0) + (usage.outputTokens ?? 0), costUsd: (total.costUsd ?? 0) + costOf(usage) };
+    w = parseWritten(text);
   }
-  const cost = { model: usage.model ?? null, input_tokens: usage.inputTokens ?? null, output_tokens: usage.outputTokens ?? null, ai_cost_usd: Number(costOf(usage).toFixed(6)) };
-  const w = parseWritten(text);
+  const cost = costFields(total);
   const story = w ? stories[Math.max(0, Math.min(stories.length - 1, Number(w.pick) - 1))] : null;
-  if (!w || !story) return insertRow({ slot, status: 'failed', error: 'Writer returned no usable JSON.', ...cost });
+  if (!w || !story) return insertRow({ slot, status: 'failed', error: `Writer returned no usable JSON. Reply began: ${text.slice(0, 200) || '(empty)'}`, ...cost });
   return insertRow({
     slot,
     status: 'draft',
@@ -185,6 +193,10 @@ export async function createDraft(slot: Slot): Promise<SocialPost> {
     source_publisher: story.publisher,
     ...cost,
   });
+}
+
+function costFields(u: Usage) {
+  return { model: u.model ?? null, input_tokens: u.inputTokens ?? null, output_tokens: u.outputTokens ?? null, ai_cost_usd: Number(costOf(u).toFixed(6)) };
 }
 
 async function insertRow(row: Partial<SocialPost>): Promise<SocialPost> {
