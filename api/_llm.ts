@@ -1,6 +1,7 @@
 // LLM access for the assistant, through OpenRouter so models can be switched (and later assigned per plan) without
 // code changes. Plain fetch against the OpenAI-compatible chat completions endpoint; no SDK.
 
+import { agentsConfigured, agentsStream, type AgentsRequest } from './_agents.js';
 import { bedrockComplete, bedrockConfigured, bedrockStream, toBedrockModel, type BedrockRequest } from './_bedrock.js';
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -66,6 +67,8 @@ export type ChatRequest = {
   models?: string[];
   /** Real tokens and cost of this call, as reported by OpenRouter. */
   onUsage?: (usage: Usage) => void;
+  /** Try the AWS agent team first (assistant answers only; needs AGENTS_ENABLED and no live web search). */
+  agents?: boolean;
 };
 
 export type Usage = { model?: string; inputTokens?: number; outputTokens?: number; costUsd?: number };
@@ -139,6 +142,23 @@ export type StreamHandlers = {
  * arrives (credits, rate limit, outage), the same request runs on the free models; the user sees the same answer flow.
  */
 export async function streamChat(req: ChatRequest, handlers: StreamHandlers): Promise<string | null> {
+  const viaAgents = agentsRequest(req);
+  if (viaAgents) {
+    let agentsStarted = false;
+    try {
+      return await agentsStream(viaAgents, {
+        onText: (text) => {
+          agentsStarted = true;
+          handlers.onText(text);
+        },
+        onWorking: handlers.onWorking,
+        onUsage: req.onUsage,
+      });
+    } catch (error) {
+      if (agentsStarted) throw new LlmError((error as Error)?.message ?? 'Agents stream failed', 502);
+      console.warn('agents unavailable, using the normal chain', (error as { status?: number })?.status ?? '', (error as Error)?.message ?? error);
+    }
+  }
   const viaBedrock = bedrockRequest(req);
   if (viaBedrock) {
     let bedrockStarted = false;
@@ -174,6 +194,22 @@ export async function streamChat(req: ChatRequest, handlers: StreamHandlers): Pr
 }
 
 export { shouldUseFree };
+
+/** The agent team when switched on, asked for, and the answer needs no live web search (the agents have none). */
+function agentsRequest(req: ChatRequest): AgentsRequest | null {
+  if (!req.agents || req.free || req.webSearch || !agentsConfigured()) return null;
+  const join = (blocks: { text: string }[]) => blocks.map((b) => b.text).join('\n\n');
+  const cached = req.system.filter((b) => b.cache);
+  const rest = req.system.filter((b) => !b.cache);
+  return {
+    system: join(cached),
+    context: rest.length ? join(rest) : undefined,
+    messages: req.messages,
+    maxTokens: req.maxTokens,
+    effort: req.effort,
+    signal: req.signal,
+  };
+}
 
 /** Claude on Bedrock first when it is switched on and the answer needs no live web search (Bedrock has none). */
 function bedrockRequest(req: ChatRequest): BedrockRequest | null {

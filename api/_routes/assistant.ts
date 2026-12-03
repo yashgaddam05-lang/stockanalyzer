@@ -378,7 +378,7 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
     let turn = messages.map((m) => ({ role: m.role, content: m.content }));
     let finish: string | null;
     try {
-      finish = await streamChat({ ...base, messages: turn, ...(web > 0 ? { webSearch: { maxResults: web } } : {}) }, handlers);
+      finish = await streamChat({ ...base, messages: turn, agents: size !== 'quick', ...(web > 0 ? { webSearch: { maxResults: web } } : {}) }, handlers);
     } catch (error) {
       // The paid model failed mid-answer: finish the same answer on the free models from where it stopped.
       if (!reply || !shouldUseFree(error)) throw error;
