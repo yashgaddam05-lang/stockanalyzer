@@ -1,0 +1,494 @@
+<title>3x Hunter AWS Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a reference manual for the owner, read once end to end, then dipped into
+   IDEA an engineering datasheet / field manual: numbered stations, exact names, console paths
+   PICTURE the system map: four lanes (ship, run, watch, protect), every box links to its station
+   COLOUR white ground, black ink, cobalt #1240e0 strip and links, pale #eef2ff zones, red for caution, green for live
+   TYPE Space Grotesk 600 display + Inter text
+   LAYOUT laptop: cobalt title strip, map full width, then stations as two-column (text | screenshot); phone: single column, map lanes stack */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mute:light-dark(#4a4f60,#a3a9bd);--line:light-dark(#d9deec,#232a40);--zone:light-dark(#eef2ff,#121833);--cobalt:light-dark(#1240e0,#6f8dff);--strip:#1240e0;--warn:light-dark(#b4231b,#ff7b72);--warnz:light-dark(#fff1ef,#2a1212);--ok:light-dark(#11743c,#4fd08a);--okz:light-dark(#eaf8ef,#0f2419);--code:light-dark(#f4f6fb,#151b2e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+a{color:var(--cobalt)}
+code{font:13.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.pad{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--strip);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 36px);padding-bottom:32px}
+.strip h1{font-size:clamp(32px,5vw,50px);font-weight:700;max-width:16em}
+.strip p{max-width:62em;margin:14px 0 0;font-size:17px;color:#dfe6ff}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:1px;margin-top:24px;background:rgba(255,255,255,.25);border:1px solid rgba(255,255,255,.25)}
+.facts div{background:var(--strip);padding:10px 14px;font-size:14px;color:#dfe6ff}
+.facts b{display:block;color:#fff;font:600 17px "Space Grotesk",sans-serif}
+.map{padding-block:32px}
+.map h2{font-size:26px;margin-bottom:6px}
+.lead{color:var(--mute);margin:0 0 18px;max-width:62em}
+.lane{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.lane>b{font:600 15px "Space Grotesk",sans-serif;color:var(--cobalt)}
+.flow{display:flex;flex-wrap:wrap;gap:8px 0;align-items:stretch}
+.node{display:block;text-decoration:none;color:var(--ink);background:var(--zone);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font-size:14px;line-height:1.3}
+.node:hover{border-color:var(--cobalt)}
+.node small{display:block;color:var(--mute);font-size:13px}
+.node.live{border-left:4px solid var(--ok)}
+.node.block{border-left:4px solid var(--warn)}
+.arrow{align-self:center;color:var(--mute);padding:0 8px;font-size:18px}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);margin-top:12px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.rule{background:var(--zone);padding-block:28px;border-block:1px solid var(--line)}
+.rule .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(18em,1fr));gap:24px}
+.rule h3{font-size:19px;margin-bottom:6px}
+.rule p{margin:0;font-size:15px}
+nav.toc{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:6}
+nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
+nav.toc a{white-space:nowrap;text-decoration:none;font-size:14px;padding:6px 10px;border-radius:5px;color:var(--ink)}
+nav.toc a:hover{background:var(--zone)}
+section.st{padding-block:40px;border-bottom:1px solid var(--line);scroll-margin-top:52px}
+.sthead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:6px}
+.sthead .n{font:700 15px "Space Grotesk",sans-serif;color:#fff;background:var(--strip);border-radius:4px;padding:2px 8px}
+.sthead h2{font-size:clamp(26px,3.4vw,34px)}
+.what{max-width:62em;margin:6px 0 16px;font-size:17px}
+.where{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:14px;margin-bottom:20px;color:var(--mute)}
+.where .path{color:var(--ink);font-weight:500}
+.btn{display:inline-block;background:var(--cobalt);color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:7px 12px;border-radius:5px}
+.btn:hover{filter:brightness(1.1)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px;align-items:start}
+figure{margin:0}
+figure a{display:block;border:1px solid var(--line);border-radius:6px;overflow:hidden;line-height:0}
+figure img{width:100%;height:auto;display:block}
+figcaption{font-size:13px;color:var(--mute);margin-top:6px;line-height:1.4}
+.figs{display:grid;gap:18px}
+.ops{display:grid;gap:14px}
+.op h3{font-size:16px;margin-bottom:4px;display:flex;gap:8px;align-items:center}
+.op h3 .t{font:600 12px Inter,sans-serif;padding:2px 7px;border-radius:3px;background:var(--zone);color:var(--cobalt);border:1px solid var(--line)}
+.op ol,.op ul{margin:4px 0 0;padding-left:20px;font-size:15px}
+.op li{margin:3px 0}
+.note{border-left:4px solid var(--cobalt);background:var(--zone);padding:10px 14px;font-size:15px;border-radius:0 6px 6px 0}
+.note.warn{border-color:var(--warn);background:var(--warnz)}
+.note.ok{border-color:var(--ok);background:var(--okz)}
+.note b{font-weight:600}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--zone);font-weight:600}
+tr:last-child td{border-bottom:0}
+.arch{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:10px;margin:14px 0}
+.arch div{border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:14px;background:var(--bg)}
+.arch div b{display:block;font:600 15px "Space Grotesk",sans-serif}
+.arch div.top{grid-column:1/-1;background:var(--zone);border-color:var(--cobalt)}
+.todo li{margin:8px 0}
+.todo{font-size:16px;padding-left:22px}
+footer{padding-block:28px;color:var(--mute);font-size:14px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.lane{grid-template-columns:minmax(0,1fr);gap:6px}.flow{flex-direction:column}.arrow{transform:rotate(90deg);padding:0;align-self:flex-start;margin-left:18px}table{font-size:13px}th,td{padding:6px 6px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 8px}.stack td::before{content:attr(data-l);font-weight:600;color:var(--mute)}}
+</style>
+
+<header class="strip pad">
+  <div class="wrap">
+    <h1>3x Hunter on AWS: the walkthrough</h1>
+    <p>Everything we built on AWS, station by station: where to click to find it, what you are looking at, and how to change, add or remove it safely. The CI/CD pipeline and the agents Lambda are live and passing. Claude on Bedrock is the one piece still blocked, by the account's Free plan.</p>
+    <div class="facts">
+      <div>Account<b>677307222200</b></div>
+      <div>Region<b>us-east-1 · N. Virginia</b></div>
+      <div>Repo<b>stockanalyzer · main</b></div>
+      <div>Last deploy<b>62468c3 · passed</b></div>
+    </div>
+  </div>
+</header>
+
+<nav class="toc pad" aria-label="Sections">
+  <div class="wrap">
+    <a href="#map">Map</a><a href="#rules">Golden rules</a><a href="#stacks">1 Stacks</a><a href="#pipeline">2 Pipeline</a><a href="#build">3 Build</a><a href="#github">4 GitHub link</a><a href="#lambda">5 Agents Lambda</a><a href="#agents">6 Agent design</a><a href="#dashboard">7 Dashboard</a><a href="#alarms">8 Alarms</a><a href="#logs">9 Logs &amp; traces</a><a href="#email">10 Email alerts</a><a href="#s3">11 S3 &amp; backups</a><a href="#iam">12 Access</a><a href="#budget">13 Budget</a><a href="#security">14 Security</a><a href="#uptime">15 Uptime</a><a href="#staging">16 Staging</a><a href="#bedrock">17 Bedrock</a><a href="#teardown">18 Tear down</a><a href="#todo">Your to-do</a>
+  </div>
+</nav>
+
+<section class="map pad" id="map">
+  <div class="wrap">
+    <h2>The whole system on one page</h2>
+    <p class="lead">Read left to right. Every box jumps to its station below. A push to <code>main</code> flows down the top lane on its own, about 4 minutes from commit to a tested, live Lambda.</p>
+    <div class="lane"><b>Ship code</b><div class="flow">
+      <a class="node live" href="#github">GitHub push<small>main branch</small></a><span class="arrow">→</span>
+      <a class="node live" href="#pipeline">CodePipeline<small>3xhunter</small></a><span class="arrow">→</span>
+      <a class="node live" href="#build">CodeBuild<small>build, lint, 5 tests</small></a><span class="arrow">→</span>
+      <a class="node live" href="#stacks">CloudFormation<small>hunter3x-agents</small></a><span class="arrow">→</span>
+      <a class="node live" href="#lambda">Lambda<small>3xhunter-agents</small></a></div></div>
+    <div class="lane"><b>Run agents</b><div class="flow">
+      <a class="node" href="#lambda">Function URL<small>signed callers only</small></a><span class="arrow">→</span>
+      <a class="node live" href="#agents">Orchestrator<small>+ 4 specialist tools</small></a><span class="arrow">→</span>
+      <a class="node block" href="#bedrock">Claude on Bedrock<small>blocked: Free plan</small></a>
+      <span class="arrow">+</span><a class="node live" href="#agents">3xhunter.com API<small>stock data</small></a></div></div>
+    <div class="lane"><b>Watch</b><div class="flow">
+      <a class="node live" href="#dashboard">Dashboard<small>3xhunter</small></a><span class="arrow">·</span>
+      <a class="node live" href="#logs">Logs + traces<small>30-day retention</small></a><span class="arrow">·</span>
+      <a class="node live" href="#alarms">2 alarms<small>errors, slow</small></a><span class="arrow">→</span>
+      <a class="node block" href="#email">Email via SNS<small>confirm pending</small></a><span class="arrow">←</span>
+      <a class="node live" href="#email">EventBridge<small>pipeline failed</small></a></div></div>
+    <div class="lane"><b>Protect</b><div class="flow">
+      <a class="node live" href="#iam">6 IAM roles<small>least privilege</small></a><span class="arrow">·</span>
+      <a class="node live" href="#iam">Keyless logins<small>GitHub + Vercel OIDC</small></a><span class="arrow">·</span>
+      <a class="node" href="#s3">DB backup bucket<small>waiting on DB secret</small></a><span class="arrow">·</span>
+      <a class="node live" href="#budget">$50 budget<small>alerts 80% / 100%</small></a></div></div>
+    <div class="key"><span><i style="background:var(--ok)"></i>Live and verified</span><span><i style="background:var(--warn)"></i>Needs an action from you</span><span><i style="background:var(--zone);border:1px solid var(--line)"></i>Built, idle until used</span></div>
+  </div>
+</section>
+
+<div class="rule pad" id="rules">
+  <div class="wrap">
+    <div><h3>1. Code is the source of truth</h3><p>The agents, the pipeline, the alarms and the dashboard are all defined in files in the repo (<code>infra/agents.yaml</code>, <code>infra/pipeline.yaml</code>, <code>buildspec.yml</code>, <code>agents/src</code>). A change made only in the console works until the next deploy, which can put it back. To make a change stick, change the file and push to <code>main</code>.</p></div>
+    <div><h3>2. Always check the region</h3><p>Top right of every console page must say <b>United States (N. Virginia)</b>. If a resource "disappeared", you are almost always in another region. IAM and Budgets show <b>Global</b>, which is correct.</p></div>
+    <div><h3>3. Delete through stacks, in order</h3><p>Almost everything belongs to one of four CloudFormation stacks. Delete the stack, not the pieces, and delete <b>hunter3x-agents before hunter3x-pipeline</b>. Doing it the other way round is what jammed both stacks during setup. <a href="#teardown">Full order in station 18.</a></p></div>
+  </div>
+</div>
+
+<section class="st pad" id="stacks"><div class="wrap">
+  <div class="sthead"><span class="n">1</span><h2>CloudFormation stacks: the master list</h2></div>
+  <p class="what">Four stacks own almost every AWS resource we made. Open a stack to see each piece it created, its full history and the exact template it runs.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudFormation → Stacks</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks?filteringStatus=active">Open stacks</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table><thead><tr><th>Stack</th><th>What it owns</th><th>Updated by</th></tr></thead><tbody>
+        <tr><td><b>hunter3x-pipeline</b></td><td>Pipeline, build project, GitHub source, artifact bucket, 3 roles, pipeline email alerts</td><td>You, by hand (rarely)</td></tr>
+        <tr><td><b>hunter3x-agents</b></td><td>The agents Lambda, its URL, role, logs, 2 alarms, dashboard, alarm email topic</td><td>The pipeline, on every push</td></tr>
+        <tr><td><b>hunter3x-agents-staging</b></td><td>The staging copy of the agents (no alarms, no site access)</td><td>The staging pipeline, on every push to <code>staging</code></td></tr>
+        <tr><td><b>hunter3x-security</b></td><td>CloudTrail, Config, Access Analyzer, uptime checks and alarms, AI budget, ops email topic</td><td>You, by hand (rarely)</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">View</span>See what a stack created</h3><ol><li>Click the stack name.</li><li><b>Resources</b> tab: every piece, with a link straight to it (11 in the agents stack).</li><li><b>Events</b> tab: the history. If anything fails, click <b>View root cause</b>.</li><li><b>Template</b> tab: the exact file that was deployed.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change the agents stack</h3><ol><li>Edit <code>infra/agents.yaml</code> in the repo.</li><li>Push to <code>main</code>. The pipeline redeploys it within about 4 minutes.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change the pipeline stack</h3><ol><li>Edit <code>infra/pipeline.yaml</code> and push it (so the repo matches).</li><li>Select <b>hunter3x-pipeline</b> → <b>Update stack</b> → <b>Make a direct update</b>.</li><li>Choose <b>Replace existing template</b> → <b>Upload a template file</b> → pick the file → <b>Next</b>.</li><li>Keep the parameters → <b>Next</b> → tick the IAM acknowledgement → <b>Submit</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Fix</span>A stack says ROLLBACK_FAILED</h3><ol><li>Open its <b>Events</b> tab and read the red <i>Status reason</i>.</li><li>A "bucket is not empty" reason: empty that bucket in S3, then <b>Delete stack</b> again.</li><li>A "role is invalid" reason: the deploy role is gone. Recreate the pipeline stack first, then delete or retry this one.</li></ol></div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/01-cfn-stacks.jpg"><img src="img/01-cfn-stacks.jpg" alt="CloudFormation stacks list showing hunter3x-agents and hunter3x-pipeline, both CREATE_COMPLETE" loading="lazy"></a><figcaption>Both stacks healthy: CREATE_COMPLETE.</figcaption></figure>
+      <figure><a href="img/03-agents-resources.jpg"><img src="img/03-agents-resources.jpg" alt="Resources tab of hunter3x-agents listing the Lambda, role, URL, alarm topic, dashboard, alarms and log group" loading="lazy"></a><figcaption>The Resources tab of hunter3x-agents. Every physical ID is a link to that resource.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="pipeline"><div class="wrap">
+  <div class="sthead"><span class="n">2</span><h2>CodePipeline: the CI/CD conveyor</h2></div>
+  <p class="what">Pipeline <b>3xhunter</b> watches GitHub <code>main</code>. Every push runs two stages: <b>Source</b> pulls the commit, and <b>Test-and-Deploy</b> hands it to CodeBuild. Two green ticks at the top means the last commit is tested and live.</p>
+  <div class="where"><span>Console path:</span><span class="path">Developer Tools → CodePipeline → Pipelines → 3xhunter</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/codesuite/codepipeline/pipelines/3xhunter/view?region=us-east-1">Open pipeline</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">View</span>Check a run</h3><ol><li>Each stage shows the commit message and how long ago it ran.</li><li><b>Executions</b> tab: every run, with status and duration.</li><li>Click <b>AWS CodeBuild</b> inside Test-and-Deploy to jump to that run's logs (station 3).</li></ol></div>
+      <div class="op"><h3><span class="t">Run</span>Re-run without a new commit</h3><ol><li>Click <b>Release change</b> → <b>Release</b>. It rebuilds the latest commit on <code>main</code>.</li><li><b>Stop execution</b> cancels a run in progress.</li></ol></div>
+      <div class="op"><h3><span class="t">Pause</span>Stop deploys for a while</h3><ol><li>Click the small <b>lock icon</b> on the arrow between Source and Test-and-Deploy → <b>Disable transition</b>, and type a reason.</li><li>Pushes are still picked up but stop before deploy. Click it again → <b>Enable transition</b> to resume.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>A manual approval before deploy</h3><ol><li>The lasting way: ask me to add an approval stage to <code>infra/pipeline.yaml</code>, then update the stack.</li><li>The console way: <b>Edit</b> → <b>+ Add stage</b> after Source → <b>Add action group</b> → provider <b>Manual approval</b> → <b>Save</b>. Note: the next stack update removes it.</li></ol></div>
+      <div class="note"><b>Failure alerts:</b> a failed run emails <code>yash.gaddam@3xhunter.com</code> through EventBridge, once you confirm the subscription (station 10).</div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/02-pipeline.jpg"><img src="img/02-pipeline.jpg" alt="CodePipeline 3xhunter with Source and Test-and-Deploy stages both succeeded" loading="lazy"></a><figcaption>Both stages green on commit 62468c3. Release change (top right) re-runs the pipeline. The lock icon between the stages pauses deploys.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="build"><div class="wrap">
+  <div class="sthead"><span class="n">3</span><h2>CodeBuild: the quality gate and the deploy</h2></div>
+  <p class="what">Project <b>3xhunter-build</b> runs <code>buildspec.yml</code>. First it runs the same gate you run locally: build, typecheck, lint, the API type check, the agents type check and 5 agent tests. Then it bundles the agents, uploads the zip, deploys the stack, and calls the new Lambda to prove it answers. If any step fails, nothing is deployed.</p>
+  <div class="where"><span>Console path:</span><span class="path">Developer Tools → CodeBuild → Build projects → 3xhunter-build</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/codesuite/codebuild/projects/3xhunter-build/history?region=us-east-1">Open build project</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table class="stack"><thead><tr><th>Phase</th><th>What runs</th></tr></thead><tbody>
+        <tr><td data-l="Phase">install</td><td data-l="Runs">Node 22, <code>npm ci</code></td></tr>
+        <tr><td data-l="Phase">pre_build</td><td data-l="Runs">build · typecheck · lint · api tsc · agents tsc · 5 tests</td></tr>
+        <tr><td data-l="Phase">build</td><td data-l="Runs">esbuild bundle → zip → S3 → deploy hunter3x-agents</td></tr>
+        <tr><td data-l="Phase">post_build</td><td data-l="Runs">Smoke test: invoke Lambda, expect <code>"ok":true</code> + this commit</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">View</span>Read a build log</h3><ol><li><b>Build history</b> → click the build run name.</li><li><b>Build logs</b> tab: scroll to the bottom. The last lines show the smoke test reply.</li><li><b>Phase details</b> tab: which phase failed, and how long each one took.</li><li>The same logs are kept in CloudWatch under <code>/3xhunter/codebuild</code>.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change what the build checks</h3><ol><li>Edit <code>buildspec.yml</code> (for example, add a test command under <code>pre_build</code>) and push.</li><li>Machine size, image and environment variables live in <code>infra/pipeline.yaml</code> → <code>BuildProject</code>.</li></ol></div>
+      <div class="note">The blue banner about Amazon Linux 2 is a heads-up, not an error. Builds work today. I can move the image to Amazon Linux 2023 in the template when you want.</div>
+      <div class="note">Cost: a small build machine gets 100 free build minutes a month. Each run takes about 3.5 minutes, so roughly 28 deploys a month are free.</div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/04-codebuild.jpg"><img src="img/04-codebuild.jpg" alt="CodeBuild project 3xhunter-build build history: build 2 succeeded, build 1 failed" loading="lazy"></a><figcaption>Build history. Build 1 failed during setup (the stuck stack). Build 2 passed in 3 min 36 s.</figcaption></figure>
+      <figure><a href="img/05-build-tests.jpg"><img src="img/05-build-tests.jpg" alt="Build log showing typecheck, lint and 5 passing agent tests" loading="lazy"></a><figcaption>The gate inside the log: lint passed with 0 errors, and all 5 agent tests passed.</figcaption></figure>
+      <figure><a href="img/06-build-smoke.jpg"><img src="img/06-build-smoke.jpg" alt="Build log end: stack deployed and smoke test returned ok true with version 62468c3" loading="lazy"></a><figcaption>End of the log: "Successfully created/updated stack", then the smoke test reply <code>{"ok":true,"version":"62468c3"}</code>.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="github"><div class="wrap">
+  <div class="sthead"><span class="n">4</span><h2>GitHub connection</h2></div>
+  <p class="what"><b>3xhunter-github</b> is the authorised link that lets AWS read <code>yashgaddam05-lang/stockanalyzer</code>. You approved it in GitHub during setup. Its status must say <b>Available</b>.</p>
+  <div class="where"><span>Console path:</span><span class="path">Developer Tools → Settings → Connections</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/codesuite/settings/connections?region=us-east-1">Open connections</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Fix</span>Status shows Pending or Error</h3><ol><li>Select it → <b>Update pending connection</b>.</li><li>Approve the AWS Connector app in the GitHub window that opens.</li><li>Then re-run the pipeline with <b>Release change</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>Connect another repo</h3><ol><li>In GitHub: Settings → Applications → AWS Connector for GitHub → Configure → add the repo.</li><li>The same connection then works for a second pipeline.</li></ol></div>
+      <div class="note warn"><b>Don't delete</b> this connection while the pipeline exists. Pushes would silently stop deploying.</div>
+    </div>
+    <div class="figs"><figure><a href="img/07-connection.jpg"><img src="img/07-connection.jpg" alt="Developer Tools connections list showing 3xhunter-github, GitHub, Available" loading="lazy"></a><figcaption>3xhunter-github · GitHub · Available.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="lambda"><div class="wrap">
+  <div class="sthead"><span class="n">5</span><h2>The agents Lambda</h2></div>
+  <p class="what"><b>3xhunter-agents</b> runs the orchestrator and its specialists: Node 22 on arm64 (Graviton, cheaper per second), 1024 MB, 5-minute timeout, X-Ray tracing on. It has a private streaming URL that only signed AWS callers can use, so opening it in a browser shows <i>Forbidden</i>. That's correct.</p>
+  <div class="where"><span>Console path:</span><span class="path">Lambda → Functions → 3xhunter-agents</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/lambda/home?region=us-east-1#/functions/3xhunter-agents">Open function</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Test</span>Prove it's alive (no cost)</h3><ol><li><b>Test</b> tab → pick the saved event <b>health-check</b> → <b>Test</b>.</li><li>Expand <b>Details</b>. The response should include <code>"ok":true</code> and the deployed commit.</li><li>A full agent question is a POST with messages. Those fail until Bedrock is unlocked (station 17).</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Settings (memory, timeout, variables)</h3><ol><li><b>Configuration</b> → <b>General configuration</b> → <b>Edit</b> for memory and timeout.</li><li><b>Configuration</b> → <b>Environment variables</b> → <b>Edit</b> for <code>API_BASE</code> and the others.</li><li>Console edits are temporary. The next deploy restores the values in <code>infra/agents.yaml</code>, so put permanent changes there.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Agent code</h3><ol><li>Change files in <code>agents/src</code> and push. Never edit in the <b>Code</b> tab: it shows the bundled output, and the next deploy overwrites it.</li></ol></div>
+      <div class="op"><h3><span class="t">Undo</span>Roll back a bad release</h3><ol><li>Fastest: <code>git revert</code> the bad commit and push. The pipeline ships the previous code in about 4 minutes.</li><li>Every release's zip is kept in S3 as <code>3xhunter-artifacts-677307222200/agents/&lt;commit&gt;.zip</code>. In an emergency, use <b>Code</b> → <b>Upload from</b> → <b>Amazon S3 location</b> and paste that file's URL.</li></ol></div>
+      <div class="op"><h3><span class="t">Stop</span>Emergency off switch</h3><ol><li><b>Throttle</b> (top right) blocks all calls at once.</li><li>Undo it: <b>Configuration</b> → <b>Concurrency and recursion detection</b> → <b>Edit</b> → <b>Use unreserved account concurrency</b>.</li></ol></div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/08-lambda.jpg"><img src="img/08-lambda.jpg" alt="Lambda function overview for 3xhunter-agents with function URL, 1024 MB memory and 5 minute timeout" loading="lazy"></a><figcaption>Overview: ARN, application hunter3x-agents, the Function URL, 1024 MB, 5 minutes.</figcaption></figure>
+      <figure><a href="img/09-lambda-test.jpg"><img src="img/09-lambda-test.jpg" alt="Lambda test result: execution succeeded, response ok true, duration 10.94 ms" loading="lazy"></a><figcaption>The health-check test I ran: succeeded in 10.94 ms with <code>"ok":true</code>.</figcaption></figure>
+      <figure><a href="img/10-lambda-env.jpg"><img src="img/10-lambda-env.jpg" alt="Lambda environment variables AGENTS_VERSION, API_BASE, BEDROCK_REGION, NODE_OPTIONS" loading="lazy"></a><figcaption>Environment variables, set by the template on each deploy.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="agents"><div class="wrap">
+  <div class="sthead"><span class="n">6</span><h2>How the agent team is wired</h2></div>
+  <p class="what">One manager model reads the question, decides which specialists to call (up to 6 rounds), and writes the final answer. Each specialist uses the cheapest model that can do its job. They all read the same public 3x Hunter data the site shows.</p>
+  <div class="arch">
+    <div class="top"><b>Orchestrator · Claude Opus 5.5</b><code>agents/src/orchestrator.ts</code>. Plans the work, calls tools, writes the answer, and streams it back line by line.</div>
+    <div><b>stock_analyst · Sonnet 5.5</b>Deep read of one ticker: score history, catalysts, filings, smart money, news.</div>
+    <div><b>market_strategist · Haiku 5.5</b>Market regime, top news and upcoming catalysts.</div>
+    <div><b>screen_stocks · no model</b>Filters and ranks stocks by sector and minimum score. Free and instant.</div>
+    <div><b>product_guide · Haiku 5.5</b>Answers questions about 3x Hunter itself (plans, features, contacts).</div>
+  </div>
+  <div class="scroll"><table class="stack"><thead><tr><th>File</th><th>What to change there</th></tr></thead><tbody>
+    <tr><td data-l="File"><code>agents/src/claude.ts</code></td><td data-l="Change">Which model each role uses (the <code>MODELS</code> list), and cost tracking</td></tr>
+    <tr><td data-l="File"><code>agents/src/orchestrator.ts</code></td><td data-l="Change">The manager's rules, the tools, and adding a new specialist</td></tr>
+    <tr><td data-l="File"><code>agents/src/data.ts</code></td><td data-l="Change">Where the data comes from (<code>API_BASE</code>, default https://3xhunter.com)</td></tr>
+    <tr><td data-l="File"><code>agents/src/handler.ts</code></td><td data-l="Change">The HTTP front door: GET = health check, POST = ask a question</td></tr>
+    <tr><td data-l="File"><code>agents/test/agents.test.ts</code></td><td data-l="Change">The 5 tests the pipeline runs before every deploy</td></tr>
+  </tbody></table></div>
+  <p class="what" style="margin-top:16px"><b>Add a specialist:</b> add one tool in <code>orchestrator.ts</code> (a name, a one-line description and its inputs), plus a test, then push. The pipeline tests and ships it. <b>Swap a model:</b> change its line in <code>MODELS</code> and push.</p>
+</div></section>
+
+<section class="st pad" id="dashboard"><div class="wrap">
+  <div class="sthead"><span class="n">7</span><h2>CloudWatch dashboard</h2></div>
+  <p class="what">Dashboard <b>3xhunter</b> shows the agents' health at a glance: runs, errors and throttles; answer time (median and slowest 10%); Claude token use on Bedrock; and recent error log lines.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudWatch → Dashboards → 3xhunter</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards/dashboard/3xhunter">Open dashboard</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">View</span>Change the time window</h3><ol><li>Use <b>1h / 3h / 12h / 1d / 1w</b> at the top. Click any line to see exact values.</li><li>The token panel stays empty until Bedrock is unlocked.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>A new chart</h3><ol><li>Click <b>+</b> → choose <b>Line</b> → <b>Metrics</b> → <b>Lambda</b> → <b>By Function Name</b> → tick <code>3xhunter-agents</code> and a metric (for example ConcurrentExecutions) → <b>Create widget</b> → <b>Save</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change or remove a chart</h3><ol><li>The <b>⋮</b> menu on a chart → <b>Edit</b> or <b>Delete</b> → <b>Save</b>.</li><li>To keep the change through future deploys: <b>Actions</b> → <b>View/edit source</b>, copy the JSON, and have it put into <code>infra/agents.yaml</code>.</li></ol></div>
+    </div>
+    <div class="figs"><figure><a href="img/11-dashboard.jpg"><img src="img/11-dashboard.jpg" alt="CloudWatch dashboard 3xhunter with four widgets" loading="lazy"></a><figcaption>The first live points are the smoke test and my health check: 1 run, 0 errors, about 26 ms.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="alarms"><div class="wrap">
+  <div class="sthead"><span class="n">8</span><h2>Alarms</h2></div>
+  <p class="what">Two alarms watch the agents and email you when they fire. <b>3xhunter-agents-errors</b>: 3 or more errors within 5 minutes. <b>3xhunter-agents-slow</b>: the slowest 10% of answers take over 2 minutes. The red "Warning" next to each one only means your email subscription isn't confirmed yet.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudWatch → Alarms → All alarms</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#alarmsV2:">Open alarms</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Edit</span>Change a threshold</h3><ol><li>Tick the alarm → <b>Actions</b> → <b>Edit</b> → change <b>Threshold</b> or <b>Period</b> → <b>Next</b> through to <b>Update alarm</b>.</li><li>For a permanent change, edit <code>ErrorsAlarm</code> / <code>SlowAlarm</code> in <code>infra/agents.yaml</code>.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>A new alarm (example: throttles)</h3><ol><li><b>Create alarm</b> → <b>Select metric</b> → <b>Lambda</b> → <b>By Function Name</b> → <code>3xhunter-agents</code> · <b>Throttles</b> → <b>Select metric</b>.</li><li>Condition: <b>Greater than 0</b> → <b>Next</b>.</li><li>Notification: <b>Select an existing SNS topic</b> → <code>3xhunter-alerts</code> → name it → <b>Create alarm</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Quiet</span>Mute or delete</h3><ol><li><b>Mute rules</b> tab: silence alarms during planned work, without deleting them.</li><li>Delete: tick the alarm → <b>Actions</b> → <b>Delete</b>. It comes back on the next deploy unless you also remove it from the template.</li></ol></div>
+      <div class="note">Cost: the first 10 alarms are free each month. We use 2.</div>
+    </div>
+    <div class="figs"><figure><a href="img/12-alarms.jpg"><img src="img/12-alarms.jpg" alt="CloudWatch alarms list: 3xhunter-agents-errors and 3xhunter-agents-slow both OK" loading="lazy"></a><figcaption>Both alarms OK. The banner says subscriptions are pending, which is your to-do #1.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="logs"><div class="wrap">
+  <div class="sthead"><span class="n">9</span><h2>Logs and traces</h2></div>
+  <p class="what">Every call writes to log group <code>/aws/lambda/3xhunter-agents</code>, kept for 30 days. X-Ray traces show each call as a timeline, so you can see where the time went: model calls, data fetches, the cold start.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudWatch → Log management → /aws/lambda/3xhunter-agents</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#logsV2:log-groups/log-group/$252Faws$252Flambda$252F3xhunter-agents">Open logs</a><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#xray:traces/query">Open traces</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">View</span>Watch logs live</h3><ol><li><b>Start tailing</b> (top right) streams new lines as they arrive. Run a Lambda test in another tab to see it.</li><li>Or open a <b>Log stream</b> (one per running copy of the function).</li></ol></div>
+      <div class="op"><h3><span class="t">Search</span>Find every failure this week</h3><ol><li><b>View in Logs Insights</b> → set the time to 1 week → run:<br><code>fields @timestamp, @message | filter @message like /failed|ERROR/ | sort @timestamp desc</code></li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Keep logs longer</h3><ol><li><b>Actions</b> → <b>Edit retention setting</b>. Longer retention costs more storage. For a lasting change, edit <code>RetentionInDays</code> in the template.</li></ol></div>
+      <div class="op"><h3><span class="t">Traces</span>Read a slow call</h3><ol><li>Traces → <b>Run query</b> → click a trace ID. The timeline shows each step's duration.</li></ol></div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/13-logs.jpg"><img src="img/13-logs.jpg" alt="Log group /aws/lambda/3xhunter-agents with 1 month retention and two log streams" loading="lazy"></a><figcaption>The log group: 1-month retention, with the Start tailing and Logs Insights buttons.</figcaption></figure>
+      <figure><a href="img/22-xray.jpg"><img src="img/22-xray.jpg" alt="CloudWatch Traces showing 3xhunter-agents nodes with latency" loading="lazy"></a><figcaption>X-Ray traces already recorded for 3xhunter-agents.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="email"><div class="wrap">
+  <div class="sthead"><span class="n">10</span><h2>Email alerts: SNS and EventBridge</h2></div>
+  <p class="what">Two SNS topics send email. <b>3xhunter-alerts</b> is for the Lambda alarms. <b>3xhunter-pipeline-alerts</b> is for failed pipeline runs, triggered by the EventBridge rule <b>3xhunter-pipeline-failed</b>. AWS sends nothing until you click the confirmation link in each email.</p>
+  <div class="where"><span>Console path:</span><span class="path">Amazon SNS → Subscriptions</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/sns/v3/home?region=us-east-1#/subscriptions">Open subscriptions</a><a class="btn" href="https://us-east-1.console.aws.amazon.com/events/home?region=us-east-1#/eventbus/default">Open EventBridge rules</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Do now</span>Confirm the emails</h3><ol><li>In the yash.gaddam@3xhunter.com inbox (Zoho), open each "AWS Notification – Subscription Confirmation" email → <b>Confirm subscription</b>.</li><li>Links expired or missing? Tick the subscription here → <b>Request confirmation</b>.</li><li>There are 4 rows because setup ran twice. One confirmed row per topic is enough. Delete the other pending ones.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>Another person or a text message</h3><ol><li><b>Create subscription</b> → Topic ARN: pick a topic → Protocol <b>Email</b> (or SMS) → endpoint → <b>Create subscription</b>.</li><li>They must confirm it themselves.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Also email on successful deploys</h3><ol><li>EventBridge → <b>Event buses</b> → <b>default</b> → <b>Rules</b> → <b>3xhunter-pipeline-failed</b> → <b>Edit</b>.</li><li>In the event pattern, change <code>"state": ["FAILED"]</code> to <code>["FAILED","SUCCEEDED"]</code> → <b>Next</b> through to <b>Update rule</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Remove</span>Stop an alert</h3><ol><li>Unsubscribe: tick the row → <b>Delete</b>. Or turn off the rule: select it → <b>Disable</b>.</li></ol></div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/14-sns.jpg"><img src="img/14-sns.jpg" alt="SNS subscriptions: four pending confirmations to yash.gaddam@3xhunter.com" loading="lazy"></a><figcaption>All four are pending confirmation. Nothing will be emailed until you click the links.</figcaption></figure>
+      <figure><a href="img/15-eventbridge.jpg"><img src="img/15-eventbridge.jpg" alt="EventBridge default bus rules: 3xhunter-pipeline-failed enabled" loading="lazy"></a><figcaption>EventBridge rule 3xhunter-pipeline-failed: Enabled.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="s3"><div class="wrap">
+  <div class="sthead"><span class="n">11</span><h2>S3 buckets and database backups</h2></div>
+  <p class="what">Three buckets, all private. The backup bucket is versioned and encrypted, and cleans itself up: daily copies are kept 35 days; monthly copies move to cheaper Glacier Instant Retrieval after 30 days and are deleted after 400. The backup job itself runs on GitHub Actions every night at 07:30 UTC. It stays idle until the <code>SUPABASE_DB_URL</code> secret is added, so the bucket is empty for now.</p>
+  <div class="where"><span>Console path:</span><span class="path">S3 → General purpose buckets</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/s3/buckets?region=us-east-1">Open buckets</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table class="stack"><thead><tr><th>Bucket</th><th>Holds</th><th>Safe to empty?</th></tr></thead><tbody>
+        <tr><td data-l="Bucket"><code>3xhunter-db-backups-…</code></td><td data-l="Holds">Supabase dumps under <code>daily/</code> and <code>monthly/</code></td><td data-l="Empty?">No, this is your safety net</td></tr>
+        <tr><td data-l="Bucket"><code>3xhunter-artifacts-…</code></td><td data-l="Holds">Pipeline source and agent zips (rollback copies)</td><td data-l="Empty?">Only when tearing down</td></tr>
+        <tr><td data-l="Bucket"><code>cf-templates-…</code></td><td data-l="Holds">Templates uploaded through the CloudFormation console</td><td data-l="Empty?">Yes, it's a scratch copy</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">View</span>Download a backup</h3><ol><li>Open <code>3xhunter-db-backups-…</code> → <b>Objects</b> → <code>daily/</code> → tick a file → <b>Download</b>.</li><li>Every backup is test-restored into a scratch Postgres before upload, so a file in the bucket is known to restore.</li></ol></div>
+      <div class="op"><h3><span class="t">Run</span>Take a backup now</h3><ol><li>GitHub → stockanalyzer → <b>Actions</b> → <b>DB backup</b> → <b>Run workflow</b> (needs the secret first).</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Keep backups longer or shorter</h3><ol><li>Bucket → <b>Management</b> → tick <code>daily-35d</code> or <code>monthly-13mo</code> → <b>Edit</b> → change the days → <b>Save changes</b>.</li></ol></div>
+      <div class="note warn"><b>Deleting a bucket</b> needs <b>Empty</b> first (you must type "permanently delete"), then <b>Delete</b>. There is no undo. Never do this to the backup bucket unless you mean it.</div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/16-s3.jpg"><img src="img/16-s3.jpg" alt="S3 general purpose buckets: artifacts, db-backups, cf-templates" loading="lazy"></a><figcaption>The three buckets, all in us-east-1.</figcaption></figure>
+      <figure><a href="img/17-s3-lifecycle.jpg"><img src="img/17-s3-lifecycle.jpg" alt="Lifecycle rules daily-35d and monthly-13mo enabled on the backup bucket" loading="lazy"></a><figcaption>Lifecycle rules on the backup bucket: daily-35d and monthly-13mo, both Enabled.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="iam"><div class="wrap">
+  <div class="sthead"><span class="n">12</span><h2>Access: IAM roles and keyless logins</h2></div>
+  <p class="what">No AWS passwords or access keys are stored anywhere. Each part of the system gets a role that can do one job only. GitHub and Vercel sign in with short-lived tokens (OIDC) instead of stored keys.</p>
+  <div class="where"><span>Console path:</span><span class="path">IAM → Roles (search "3xhunter")</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/iam/home#/roles?search=3xhunter">Open roles</a><a class="btn" href="https://us-east-1.console.aws.amazon.com/iam/home#/identity_providers">Open identity providers</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table class="stack"><thead><tr><th>Role</th><th>Used by</th><th>Can only…</th></tr></thead><tbody>
+        <tr><td data-l="Role">3xhunter-agents-lambda</td><td data-l="Used by">The Lambda</td><td data-l="Can">Write logs and traces, call Claude on Bedrock</td></tr>
+        <tr><td data-l="Role">3xhunter-bedrock</td><td data-l="Used by">Live site (Vercel)</td><td data-l="Can">Call Claude, invoke the agents URL</td></tr>
+        <tr><td data-l="Role">3xhunter-codepipeline</td><td data-l="Used by">Pipeline</td><td data-l="Can">Read GitHub, start builds, use artifact bucket</td></tr>
+        <tr><td data-l="Role">3xhunter-codebuild</td><td data-l="Used by">Build</td><td data-l="Can">Upload zips, deploy via the deploy role, run smoke test</td></tr>
+        <tr><td data-l="Role">3xhunter-cfn-deploy</td><td data-l="Used by">CloudFormation</td><td data-l="Can">Create and update the agents stack, nothing else</td></tr>
+        <tr><td data-l="Role">3xhunter-db-backup</td><td data-l="Used by">GitHub Actions</td><td data-l="Can">Upload files into the backup bucket, nothing else</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">View</span>What a role can do</h3><ol><li>Click the role → <b>Permissions</b> tab → expand the policy → <b>JSON</b>.</li><li><b>Trust relationships</b> tab: who is allowed to use the role.</li><li><b>Last activity</b> column: when it was last used.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Widen or narrow a role</h3><ol><li>The first five roles come from the stack templates, so change them there.</li><li><code>3xhunter-bedrock</code> and <code>3xhunter-db-backup</code> came from <code>scripts/aws/setup.sh</code>: open the role → <b>Permissions</b> → policy → <b>Edit</b> → <b>JSON</b> → <b>Next</b> → <b>Save changes</b>.</li></ol></div>
+      <div class="note">Roles starting with <code>AWSServiceRoleFor…</code> are managed by AWS. Leave them alone, including the leftover CodeStarNotifications role from the setup attempt.</div>
+      <div class="note warn"><b>Enterprise must-do:</b> you are signed in as <b>root</b>. Turn on MFA for root (top-right name → <b>Security credentials</b> → <b>Assign MFA device</b>). Then make an IAM Identity Center admin user for daily work and keep root for emergencies.</div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/18-iam-roles.jpg"><img src="img/18-iam-roles.jpg" alt="IAM roles list with the six 3xhunter roles and AWS service roles" loading="lazy"></a><figcaption>The six 3xhunter roles. The deploy and build roles show activity from the last deploy.</figcaption></figure>
+      <figure><a href="img/19-oidc.jpg"><img src="img/19-oidc.jpg" alt="IAM identity providers: oidc.vercel.com/bolot1 and token.actions.githubusercontent.com" loading="lazy"></a><figcaption>Keyless logins: Vercel (your team bolot1) and GitHub Actions.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="budget"><div class="wrap">
+  <div class="sthead"><span class="n">13</span><h2>Budget and cost guardrail</h2></div>
+  <p class="what">Budget <b>3xhunter-monthly</b> is $50 a month. It emails you when spending is <i>forecast</i> to pass 80%, and again when it actually passes 100%. Spent so far: $0.00. The account is on the Free plan with $100 of credits until 2 June 2027.</p>
+  <div class="where"><span>Console path:</span><span class="path">Billing and Cost Management → Budgets</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/costmanagement/home#/budgets">Open budgets</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Edit</span>Change the cap or recipients</h3><ol><li>Tick <b>3xhunter-monthly</b> → <b>Actions</b> → <b>Edit</b> → change the amount → <b>Next</b> to alerts → edit the emails → <b>Save</b>.</li><li>The banner says new recipients must verify their address. Watch for an AWS verification email to yash.gaddam@3xhunter.com.</li></ol></div>
+      <div class="op"><h3><span class="t">Add</span>An AI spend budget</h3><ol><li><b>AI cost budgets</b> tab → <b>Create budget</b> → limit Bedrock spend on its own (useful once Claude is on).</li></ol></div>
+      <div class="op"><h3><span class="t">View</span>Where the money goes</h3><ol><li>Left menu → <b>Cost Explorer</b> (by service), <b>Free Tier</b> (how much free usage is left), <b>Credits</b> (your $100).</li></ol></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Piece</th><th>Expected monthly cost</th></tr></thead><tbody>
+        <tr><td data-l="Piece">Pipeline (V2)</td><td data-l="Cost">About $0 at our volume (billed per action minute, 100 free)</td></tr>
+        <tr><td data-l="Piece">CodeBuild</td><td data-l="Cost">$0 for about 28 deploys a month, then about $0.005 a minute</td></tr>
+        <tr><td data-l="Piece">Lambda, logs, alarms, SNS</td><td data-l="Cost">$0 to a few cents (free tiers)</td></tr>
+        <tr><td data-l="Piece">S3 backups</td><td data-l="Cost">Under $1 (about 250 MB a dump)</td></tr>
+        <tr><td data-l="Piece">Claude on Bedrock</td><td data-l="Cost">Per token, same list price as direct. The only real variable</td></tr>
+      </tbody></table></div>
+    </div>
+    <div class="figs"><figure><a href="img/20-budget.jpg"><img src="img/20-budget.jpg" alt="AWS Budgets: 3xhunter-monthly, $50 budget, $0 used, OK" loading="lazy"></a><figcaption>3xhunter-monthly: OK, healthy, $50.00 budget, $0.00 used.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="security"><div class="wrap">
+  <div class="sthead"><span class="n">14</span><h2>Security baseline: audit trail and change history</h2></div>
+  <p class="what">Stack <b>hunter3x-security</b> records who did what in the account, and how every resource changed. <b>CloudTrail</b> logs every API call in every region to bucket <code>3xhunter-audit-677307222200</code>, with tamper-evident digest files. <b>AWS Config</b> keeps a daily snapshot of each resource's settings. <b>IAM Access Analyzer</b> flags anything shared outside the account, and its findings email you. Logs move to cheaper storage after 90 days and are deleted after a year. GuardDuty and Security Hub are in the template but switched off: the Free plan refuses them.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudTrail → Trails → 3xhunter-audit</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudtrailv2/home?region=us-east-1#/trails">Open CloudTrail</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">View</span>Who changed something</h3><ol><li>CloudTrail → <b>Event history</b> → filter by <b>User name</b> or <b>Event name</b> (for example <code>DeleteStack</code>). The last 90 days are searchable here for free.</li></ol></div>
+      <div class="op"><h3><span class="t">View</span>How a resource looked last week</h3><ol><li>AWS Config → <b>Resources</b> → pick one → <b>Resource timeline</b>. Each change shows the before and after settings.</li></ol></div>
+      <div class="op"><h3><span class="t">View</span>Anything shared publicly</h3><ol><li>IAM → <b>Access Analyzer</b> → analyzer <b>hunter3x-access</b> → <b>Active findings</b>. Empty is good.</li></ol></div>
+      <div class="op"><h3><span class="t">Turn on</span>GuardDuty and Security Hub (after the Paid plan)</h3><ol><li>CloudFormation → <b>hunter3x-security</b> → <b>Update stack</b> → use current template → set <b>EnablePaidPlanServices</b> to <code>true</code> → submit.</li></ol></div>
+      <div class="note">The audit bucket is kept if the stack is deleted, on purpose. To remove it, empty it in S3 first, then delete it.</div>
+    </div>
+    <div class="figs">
+      <figure><a href="img/24-cloudtrail.jpg"><img src="img/24-cloudtrail.jpg" alt="CloudTrail trails list showing 3xhunter-audit, multi-region, logging to the audit bucket" loading="lazy"></a><figcaption>Trail 3xhunter-audit: multi-region, writing to the audit bucket.</figcaption></figure>
+      <figure><a href="img/23-security-stack.jpg"><img src="img/23-security-stack.jpg" alt="CloudFormation resources tab of hunter3x-security, all CREATE_COMPLETE" loading="lazy"></a><figcaption>hunter3x-security: 15 resources, all CREATE_COMPLETE.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="uptime"><div class="wrap">
+  <div class="sthead"><span class="n">15</span><h2>Uptime monitoring and the AI budget</h2></div>
+  <p class="what">Route 53 checks the site from several locations around the world every 30 seconds. <b>3xhunter-site-down</b> loads <code>https://3xhunter.com/</code>. <b>3xhunter-api-down</b> calls <code>/api/status</code>, which also proves the database answers. If either fails for 2 minutes in a row, you get an email, then another when it recovers. Budget <b>3xhunter-ai-monthly</b> caps Claude on Bedrock at $25 a month, alerting at 80% actual and 100% forecast. On 3 December an alarm was forced into ALARM as a test. It published to <code>3xhunter-ops-alerts</code> and reset on its own a minute later.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudWatch → Alarms</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#alarmsV2:">Open alarms</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">View</span>Is the site up right now</h3><ol><li>CloudWatch → <b>Alarms</b>: both <code>-down</code> alarms should read <b>OK</b>.</li><li>For detail: Route 53 → <b>Health checks</b> → pick one → <b>Health checkers</b> tab shows each location's last result.</li></ol></div>
+      <div class="op"><h3><span class="t">Test</span>Send yourself a test alert</h3><ol><li>Open <b>CloudShell</b> (terminal icon, top bar) and run:<br><code>aws cloudwatch set-alarm-state --alarm-name 3xhunter-site-down --state-value ALARM --state-reason test</code></li><li>An email arrives within a minute. The alarm returns to OK on its next check.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change the AI cap</h3><ol><li>CloudFormation → <b>hunter3x-security</b> → <b>Update stack</b> → current template → change <b>AiBudgetUsd</b>.</li></ol></div>
+      <div class="note">The red "Warning" next to each alarm means its email subscription is still unconfirmed. Click the confirmation link in each AWS email and it disappears.</div>
+    </div>
+    <div class="figs"><figure><a href="img/25-uptime-alarms.jpg"><img src="img/25-uptime-alarms.jpg" alt="CloudWatch alarms: site-down, api-down, agents-errors, agents-slow, all OK" loading="lazy"></a><figcaption>All four alarms OK. Site and API checks are the two new ones.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="staging"><div class="wrap">
+  <div class="sthead"><span class="n">16</span><h2>Staging: test changes before they go live</h2></div>
+  <p class="what">A second pipeline, <b>3xhunter-staging</b>, watches the <code>staging</code> branch. It runs the same tests and deploys to a separate copy of the agents: stack <b>hunter3x-agents-staging</b>, function <code>3xhunter-agents-staging</code>. That copy keeps logs for 7 days, has no alarms or dashboard, and can't be called by the live site, so nothing you try there can affect customers. The flow: push to <code>staging</code>, check it, then merge to <code>main</code> for production.</p>
+  <div class="where"><span>Console path:</span><span class="path">CodePipeline → 3xhunter-staging</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/codesuite/codepipeline/pipelines/3xhunter-staging/view?region=us-east-1">Open staging pipeline</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Run</span>Deploy to staging</h3><ol><li><code>git push origin staging</code>. Until the GitHub connector app is installed, open the pipeline and click <b>Release change</b> instead.</li></ol></div>
+      <div class="op"><h3><span class="t">Test</span>Try the staging agents</h3><ol><li>Lambda → <code>3xhunter-agents-staging</code> → <b>Test</b>, same as station 5.</li></ol></div>
+      <div class="op"><h3><span class="t">Ship</span>Promote to production</h3><ol><li>Merge <code>staging</code> into <code>main</code> and push. The <b>3xhunter</b> pipeline deploys it to the live stack.</li></ol></div>
+    </div>
+    <div class="figs"><figure><a href="img/26-staging-pipeline.jpg"><img src="img/26-staging-pipeline.jpg" alt="CodePipeline 3xhunter-staging with Source and Test-and-Deploy-Staging stages succeeded" loading="lazy"></a><figcaption>3xhunter-staging: both stages succeeded.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="bedrock"><div class="wrap">
+  <div class="sthead"><span class="n">17</span><h2>Amazon Bedrock (Claude)</h2></div>
+  <p class="what">This is where the agents will get Claude. The catalog lists Claude models, but calling any of them returns "not available for this account". That's because the AWS account is on the <b>Free plan</b>, and Anthropic models need the <b>Paid plan</b>. Everything else is already wired to switch over the moment they unlock.</p>
+  <div class="where"><span>Console path:</span><span class="path">Amazon Bedrock → Model catalog</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/bedrock/home?region=us-east-1#/model-catalog">Open Bedrock</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="op"><h3><span class="t">Check</span>Is Claude unlocked yet?</h3><ol><li>Left menu → <b>Playground</b> → <b>Select model</b> → <b>Anthropic</b> → <b>Claude Opus 5.5</b> → type "hi" → <b>Run</b>.</li><li>A reply means it's unlocked. "Not available for this account" means it's still blocked by the plan.</li></ol></div>
+      <div class="op"><h3><span class="t">Unlock</span>When you decide to pay</h3><ol><li>Billing → account plan → <b>Upgrade to Paid plan</b>. Your $100 credit carries over, and the $50 budget keeps watch.</li><li>Then tell me. I'll set <code>BEDROCK_ENABLED=1</code> on Vercel and connect the site's assistant to this Lambda, with the current OpenRouter path as automatic fallback.</li></ol></div>
+      <div class="note ok">Until then, nothing is broken. The live site keeps answering through OpenRouter exactly as before.</div>
+    </div>
+    <div class="figs"><figure><a href="img/21-bedrock.jpg"><img src="img/21-bedrock.jpg" alt="Amazon Bedrock model catalog listing Claude Fable 5.2 and Claude Haiku 5.5 among 266 models" loading="lazy"></a><figcaption>The model catalog (us-east-1). Claude models are listed but locked on the Free plan.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="teardown"><div class="wrap">
+  <div class="sthead"><span class="n">18</span><h2>Tearing it down (or starting over)</h2></div>
+  <p class="what">If you ever want AWS gone, this order avoids the stuck rollbacks we hit during setup. Every delete asks you to type the name, and none can be undone.</p>
+  <div class="ops" style="max-width:62em">
+    <div class="op"><ol>
+      <li>CloudFormation → <b>hunter3x-agents-staging</b> → <b>Delete stack</b>, then <b>hunter3x-security</b> → <b>Delete stack</b>. Afterwards empty and delete the kept audit bucket <code>3xhunter-audit-677307222200</code>.</li>
+      <li>CloudFormation → <b>hunter3x-agents</b> → <b>Delete stack</b>. This removes the Lambda, its URL, alarms, dashboard, logs and alarm emails.</li>
+      <li>S3 → <code>3xhunter-artifacts-677307222200</code> → <b>Empty</b>.</li>
+      <li>CloudFormation → <b>hunter3x-pipeline</b> → <b>Delete stack</b>. This removes the pipeline, build, roles, artifact bucket and pipeline alerts.</li>
+      <li>Developer Tools → Connections → <b>3xhunter-github</b> → <b>Delete</b>. Optionally remove the AWS Connector app in GitHub too.</li>
+      <li>Only if you want the backups gone too: empty and delete <code>3xhunter-db-backups-…</code>. Then IAM → delete roles <code>3xhunter-db-backup</code> and <code>3xhunter-bedrock</code>, and both identity providers.</li>
+      <li>Budgets → delete <b>3xhunter-monthly</b> last, so it keeps watching until everything is gone.</li>
+    </ol></div>
+    <div class="note">To rebuild later: upload <code>infra/pipeline.yaml</code> as a new stack named <b>hunter3x-pipeline</b>. The first pipeline run recreates the agents stack on its own.</div>
+  </div>
+</div></section>
+
+<section class="st pad" id="todo"><div class="wrap">
+  <div class="sthead"><span class="n">✓</span><h2>Your to-do</h2></div>
+  <ol class="todo">
+    <li><b>Confirm the AWS emails</b> in the yash.gaddam@3xhunter.com inbox: the SNS subscription confirmations (stations 10 and 15; seven are pending across three topics) and the budget email verification (station 13). Without these, no alert reaches you.</li>
+    <li><b>Turn on MFA for the root login</b> (station 12). It's the single biggest enterprise-security gap left.</li>
+    <li><b>Decide on the Paid plan</b> when you're ready for Claude on Bedrock (station 17). Everything else is waiting on that one switch. After upgrading, also flip <b>EnablePaidPlanServices</b> to true (station 14).</li>
+    <li><b>Install the AWS Connector app on GitHub</b> (station 4). Until then, pushes don't start the pipelines; use <b>Release change</b>.</li>
+    <li>Optional: add the <code>SUPABASE_DB_URL</code> secret in GitHub so the nightly backups start filling the backup bucket (station 11).</li>
+  </ol>
+</div></section>
+
+<footer class="pad"><div class="wrap">Screenshots taken from the live console on 2–3 December 2026; production last deployed from commit 88d3c0f. Click any screenshot to open it full size.</div></footer>
