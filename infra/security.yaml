@@ -1,0 +1,249 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  3x Hunter security and uptime baseline - CloudTrail audit log, GuardDuty threat detection, IAM Access Analyzer,
+  Security Hub with AWS Config, uptime health checks on the live site and API, and a separate AI spend budget.
+  Deployed by hand as stack hunter3x-security (it changes rarely); all alerts email AlertEmail.
+
+Parameters:
+  AlertEmail: { Type: String, Description: 'Email for security findings, outages and AI spend alerts' }
+  SiteDomain: { Type: String, Default: 3xhunter.com, Description: Live site checked by the uptime monitors }
+  ApiHealthPath: { Type: String, Default: /api/status, Description: Cheap public API route that touches the database }
+  AiBudgetUsd: { Type: Number, Default: 25, Description: Monthly cap for Claude on Bedrock before alerting }
+
+Resources:
+  # ---------- One alert topic for everything in this stack ----------
+  OpsAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: 3xhunter-ops-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  OpsAlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref OpsAlerts]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Sid: events, Effect: Allow, Principal: { Service: events.amazonaws.com }, Action: sns:Publish, Resource: !Ref OpsAlerts }
+          - Sid: alarms
+            Effect: Allow
+            Principal: { Service: cloudwatch.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref OpsAlerts
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+
+  # ---------- Audit log: every API call and console action, kept a year ----------
+  AuditBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 3xhunter-audit-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true }
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }, BucketKeyEnabled: true }] }
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-1y, Status: Enabled, ExpirationInDays: 365, NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+              Transitions: [{ StorageClass: GLACIER_IR, TransitionInDays: 90 }] }
+  AuditBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AuditBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt AuditBucket.Arn, !Sub '${AuditBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+          - Sid: TrailAndConfigAclCheck
+            Effect: Allow
+            Principal: { Service: [cloudtrail.amazonaws.com, config.amazonaws.com] }
+            Action: [s3:GetBucketAcl, s3:ListBucket]
+            Resource: !GetAtt AuditBucket.Arn
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+          - Sid: TrailWrite
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub '${AuditBucket.Arn}/cloudtrail/AWSLogs/${AWS::AccountId}/*'
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+          - Sid: ConfigWrite
+            Effect: Allow
+            Principal: { Service: config.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub '${AuditBucket.Arn}/config/AWSLogs/${AWS::AccountId}/*'
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: AuditBucketPolicy
+    Properties:
+      TrailName: 3xhunter-audit
+      S3BucketName: !Ref AuditBucket
+      S3KeyPrefix: cloudtrail
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  # ---------- Threat detection: stolen keys, crypto-mining, unusual logins ----------
+  GuardDuty:
+    Type: AWS::GuardDuty::Detector
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+  GuardDutyFindingsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: 3xhunter-guardduty-findings
+      Description: Email GuardDuty findings of medium severity or higher
+      EventPattern:
+        source: [aws.guardduty]
+        detail-type: [GuardDuty Finding]
+        detail: { severity: [{ numeric: ['>=', 4] }] }
+      Targets: [{ Id: email, Arn: !Ref OpsAlerts }]
+
+  # ---------- Flags anything shared outside the account (public buckets, open roles) ----------
+  AccessAnalyzer:
+    Type: AWS::AccessAnalyzer::Analyzer
+    Properties:
+      AnalyzerName: hunter3x-access
+      Type: ACCOUNT
+  AccessAnalyzerRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: 3xhunter-external-access
+      Description: Email when something becomes reachable from outside the account
+      EventPattern:
+        source: [aws.access-analyzer]
+        detail-type: [Access Analyzer Finding]
+        detail: { status: [ACTIVE] }
+      Targets: [{ Id: email, Arn: !Ref OpsAlerts }]
+
+  # ---------- Security Hub score (needs AWS Config to evaluate settings) ----------
+  ConfigServiceRole:
+    Type: AWS::IAM::ServiceLinkedRole
+    Properties: { AWSServiceName: config.amazonaws.com }
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    DependsOn: ConfigServiceRole
+    Properties:
+      Name: 3xhunter-config
+      RoleARN: !Sub arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig
+      RecordingGroup: { AllSupported: true, IncludeGlobalResourceTypes: true }
+      RecordingMode: { RecordingFrequency: DAILY }
+  ConfigDelivery:
+    Type: AWS::Config::DeliveryChannel
+    DependsOn: AuditBucketPolicy
+    Properties:
+      Name: 3xhunter-config
+      S3BucketName: !Ref AuditBucket
+      S3KeyPrefix: config
+      ConfigSnapshotDeliveryProperties: { DeliveryFrequency: TwentyFour_Hours }
+  SecurityHub:
+    Type: AWS::SecurityHub::Hub
+    DependsOn: [ConfigRecorder, ConfigDelivery]
+    Properties:
+      EnableDefaultStandards: true
+      ControlFindingGenerator: SECURITY_CONTROL
+      AutoEnableControls: true
+  SecurityHubCriticalRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: 3xhunter-securityhub-critical
+      Description: Email new critical or high Security Hub findings
+      EventPattern:
+        source: [aws.securityhub]
+        detail-type: [Security Hub Findings - Imported]
+        detail:
+          findings:
+            Severity: { Label: [CRITICAL, HIGH] }
+            Workflow: { Status: [NEW] }
+            RecordState: [ACTIVE]
+      Targets: [{ Id: email, Arn: !Ref OpsAlerts }]
+
+  # ---------- Uptime: the live site and API, checked from many AWS regions every 30 seconds ----------
+  SiteHealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        FullyQualifiedDomainName: !Ref SiteDomain
+        ResourcePath: /
+        Port: 443
+        RequestInterval: 30
+        FailureThreshold: 3
+        EnableSNI: true
+      HealthCheckTags: [{ Key: Name, Value: 3xhunter-site }]
+  ApiHealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS_STR_MATCH
+        FullyQualifiedDomainName: !Ref SiteDomain
+        ResourcePath: !Ref ApiHealthPath
+        SearchString: maintenance
+        Port: 443
+        RequestInterval: 30
+        FailureThreshold: 3
+        EnableSNI: true
+      HealthCheckTags: [{ Key: Name, Value: 3xhunter-api }]
+  SiteDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 3xhunter-site-down
+      AlarmDescription: !Sub https://${SiteDomain} is not answering
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{ Name: HealthCheckId, Value: !Ref SiteHealthCheck }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref OpsAlerts]
+      OKActions: [!Ref OpsAlerts]
+  ApiDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 3xhunter-api-down
+      AlarmDescription: !Sub https://${SiteDomain}${ApiHealthPath} is failing (API or database down)
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{ Name: HealthCheckId, Value: !Ref ApiHealthCheck }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref OpsAlerts]
+      OKActions: [!Ref OpsAlerts]
+
+  # ---------- AI spend: its own cap so the agents can't eat the margin ----------
+  AiBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: 3xhunter-ai-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref AiBudgetUsd, Unit: USD }
+        CostFilters: { Service: [Amazon Bedrock] }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  OpsAlertsTopicArn: { Value: !Ref OpsAlerts }
+  AuditBucketName: { Value: !Ref AuditBucket }
+  SiteHealthCheckId: { Value: !Ref SiteHealthCheck }
+  ApiHealthCheckId: { Value: !Ref ApiHealthCheck }

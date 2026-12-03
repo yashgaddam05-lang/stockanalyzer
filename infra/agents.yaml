@@ -9,18 +9,23 @@ Parameters:
   Version: { Type: String, Default: manual, Description: Git commit deployed }
   AlertEmail: { Type: String, Description: Email for alarm notifications (confirm the AWS email once) }
   SiteRoleName: { Type: String, Default: 3xhunter-bedrock, Description: IAM role the live site (Vercel) assumes }
+  Stage: { Type: String, Default: prod, AllowedValues: [prod, staging], Description: prod serves the site; staging is a private test copy }
+
+# Staging gets its own function, role and logs (suffix -staging) but no site access, alarms or dashboard.
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
 
 Resources:
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: /aws/lambda/3xhunter-agents
-      RetentionInDays: 30
+      LogGroupName: !If [IsProd, /aws/lambda/3xhunter-agents, /aws/lambda/3xhunter-agents-staging]
+      RetentionInDays: !If [IsProd, 30, 7]
 
   AgentsRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: 3xhunter-agents-lambda
+      RoleName: !If [IsProd, 3xhunter-agents-lambda, 3xhunter-agents-lambda-staging]
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -41,8 +46,8 @@ Resources:
     Type: AWS::Lambda::Function
     DependsOn: LogGroup
     Properties:
-      FunctionName: 3xhunter-agents
-      Description: 3x Hunter research orchestrator and specialist agents
+      FunctionName: !If [IsProd, 3xhunter-agents, 3xhunter-agents-staging]
+      Description: !Sub 3x Hunter research orchestrator and specialist agents (${Stage})
       Runtime: nodejs22.x
       Architectures: [arm64]
       Handler: index.handler
@@ -56,6 +61,7 @@ Resources:
           API_BASE: https://3xhunter.com
           BEDROCK_REGION: !Ref AWS::Region
           AGENTS_VERSION: !Ref Version
+          STAGE: !Ref Stage
           NODE_OPTIONS: --enable-source-maps
 
   AgentsUrl:
@@ -68,6 +74,7 @@ Resources:
   # Only the live site's role may call the agents (function URLs need both permissions).
   SiteInvokeUrlPermission:
     Type: AWS::Lambda::Permission
+    Condition: IsProd
     Properties:
       FunctionName: !Ref AgentsFunction
       Action: lambda:InvokeFunctionUrl
@@ -75,12 +82,14 @@ Resources:
       FunctionUrlAuthType: AWS_IAM
   SiteInvokePermission:
     Type: AWS::Lambda::Permission
+    Condition: IsProd
     Properties:
       FunctionName: !Ref AgentsFunction
       Action: lambda:InvokeFunction
       Principal: !Sub arn:aws:iam::${AWS::AccountId}:role/${SiteRoleName}
   SiteRolePolicy:
     Type: AWS::IAM::RolePolicy
+    Condition: IsProd
     Properties:
       RoleName: !Ref SiteRoleName
       PolicyName: invoke-3xhunter-agents
@@ -93,6 +102,7 @@ Resources:
 
   AlertsTopic:
     Type: AWS::SNS::Topic
+    Condition: IsProd
     Properties:
       TopicName: 3xhunter-alerts
       Subscription:
@@ -100,6 +110,7 @@ Resources:
 
   ErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
     Properties:
       AlarmName: 3xhunter-agents-errors
       AlarmDescription: The agents Lambda threw errors
@@ -116,6 +127,7 @@ Resources:
 
   SlowAlarm:
     Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
     Properties:
       AlarmName: 3xhunter-agents-slow
       AlarmDescription: Agent answers are taking over 2 minutes (p90)
@@ -132,6 +144,7 @@ Resources:
 
   Dashboard:
     Type: AWS::CloudWatch::Dashboard
+    Condition: IsProd
     Properties:
       DashboardName: 3xhunter
       DashboardBody: !Sub |
@@ -149,4 +162,4 @@ Resources:
 Outputs:
   FunctionName: { Value: !Ref AgentsFunction }
   FunctionUrl: { Value: !GetAtt AgentsUrl.FunctionUrl }
-  AlertsTopicArn: { Value: !Ref AlertsTopic }
+  AlertsTopicArn: { Condition: IsProd, Value: !Ref AlertsTopic }

@@ -7,6 +7,7 @@ Parameters:
   ConnectionArn: { Type: String, Description: CodeConnections ARN for GitHub (Developer Tools > Connections) }
   RepositoryId: { Type: String, Default: yashgaddam05-lang/stockanalyzer }
   BranchName: { Type: String, Default: main }
+  StagingBranchName: { Type: String, Default: staging, Description: Pushes here deploy the private hunter3x-agents-staging copy }
   AlertEmail: { Type: String, Description: Email for pipeline failures and agent alarms }
 
 Resources:
@@ -38,7 +39,8 @@ Resources:
                 Action: [iam:CreateRole, iam:DeleteRole, iam:GetRole, iam:UpdateRole, iam:TagRole, iam:UntagRole, iam:PassRole,
                          iam:AttachRolePolicy, iam:DetachRolePolicy, iam:PutRolePolicy, iam:DeleteRolePolicy, iam:GetRolePolicy,
                          iam:UpdateAssumeRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies]
-                Resource: [!Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-agents-lambda', !Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-bedrock']
+                Resource: [!Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-agents-lambda', !Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-agents-lambda-staging',
+                           !Sub 'arn:aws:iam::${AWS::AccountId}:role/3xhunter-bedrock']
               - Effect: Allow
                 Action: [logs:CreateLogGroup, logs:DeleteLogGroup, logs:PutRetentionPolicy, logs:DescribeLogGroups, logs:TagResource, logs:ListTagsForResource]
                 Resource: '*'
@@ -70,10 +72,14 @@ Resources:
               - Effect: Allow
                 Action: [cloudformation:CreateChangeSet, cloudformation:ExecuteChangeSet, cloudformation:DescribeChangeSet, cloudformation:DeleteChangeSet,
                          cloudformation:DescribeStacks, cloudformation:DescribeStackEvents, cloudformation:GetTemplateSummary, cloudformation:CreateStack, cloudformation:UpdateStack]
-                Resource: [!Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/hunter3x-agents/*', !Sub 'arn:aws:cloudformation:${AWS::Region}:aws:transform/*']
+                Resource: [!Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/hunter3x-agents/*',
+                           !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/hunter3x-agents-staging/*',
+                           !Sub 'arn:aws:cloudformation:${AWS::Region}:aws:transform/*']
               - { Effect: Allow, Action: [cloudformation:ValidateTemplate], Resource: '*' }
               - { Effect: Allow, Action: [iam:PassRole], Resource: !GetAtt CfnDeployRole.Arn }
-              - { Effect: Allow, Action: [lambda:InvokeFunction], Resource: !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:3xhunter-agents' }
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: [!Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:3xhunter-agents', !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:3xhunter-agents-staging']
               - { Effect: Allow, Action: [codeconnections:UseConnection, codestar-connections:UseConnection], Resource: !Ref ConnectionArn }
 
   BuildProject:
@@ -138,6 +144,36 @@ Resources:
               Configuration: { ProjectName: !Ref BuildProject }
               InputArtifacts: [{ Name: Source }]
 
+  # Same build and tests, but deploys the private staging copy of the agents (STAGE=staging).
+  StagingPipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: 3xhunter-staging
+      PipelineType: V2
+      ExecutionMode: SUPERSEDED
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      Triggers:
+        - ProviderType: CodeStarSourceConnection
+          GitConfiguration:
+            SourceActionName: GitHub
+            Push: [{ Branches: { Includes: [!Ref StagingBranchName] } }]
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: '1' }
+              Configuration: { ConnectionArn: !Ref ConnectionArn, FullRepositoryId: !Ref RepositoryId, BranchName: !Ref StagingBranchName, OutputArtifactFormat: CODEBUILD_CLONE_REF, DetectChanges: true }
+              OutputArtifacts: [{ Name: Source }]
+        - Name: Test-and-Deploy-Staging
+          Actions:
+            - Name: Build-Test-Deploy
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
+              Configuration:
+                ProjectName: !Ref BuildProject
+                EnvironmentVariables: '[{"name":"STAGE","value":"staging","type":"PLAINTEXT"}]'
+              InputArtifacts: [{ Name: Source }]
+
   PipelineAlerts:
     Type: AWS::SNS::Topic
     Properties:
@@ -158,9 +194,10 @@ Resources:
       EventPattern:
         source: [aws.codepipeline]
         detail-type: [CodePipeline Pipeline Execution State Change]
-        detail: { pipeline: [!Ref Pipeline], state: [FAILED] }
+        detail: { pipeline: [!Ref Pipeline, !Ref StagingPipeline], state: [FAILED] }
       Targets: [{ Id: email, Arn: !Ref PipelineAlerts }]
 
 Outputs:
   PipelineName: { Value: !Ref Pipeline }
+  StagingPipelineName: { Value: !Ref StagingPipeline }
   ArtifactBucketName: { Value: !Ref ArtifactBucket }
