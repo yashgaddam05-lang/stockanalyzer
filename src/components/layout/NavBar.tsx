@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { AlertCircle, Check, Globe, Lock, Menu, RefreshCw, Search, TrendingUp, X } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { AlertCircle, Check, Menu, RefreshCw, Search, TrendingUp, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AccountMenu } from '@/components/auth/AccountMenu';
 import { NotificationBell } from '@/components/alerts/NotificationBell';
@@ -10,10 +10,7 @@ import type { StockSearchHandle } from '@/components/search/StockSearch';
 import { cn } from '@/lib/utils';
 import { InstallAppButton } from '@/components/app-install/InstallApp';
 import { TickerBar } from '@/components/layout/TickerBar';
-import { MegaMenu } from '@/components/layout/MegaMenu';
-import { ALL_PRIVATE, PRIVATE_COLUMNS, PRIVATE_TOP, PUBLIC_MARKETS } from '@/components/layout/site-nav';
-
-const NAV_ITEMS = ALL_PRIVATE;
+import { AppSidebar } from '@/components/layout/AppSidebar';
 
 type RefreshMsg = { type: 'success' | 'error'; text: string };
 
@@ -66,17 +63,11 @@ export function NavBar() {
     }
   };
 
-  const linkClass = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      'nav-link',
-      isActive && 'nav-link-active'
-    );
-
   return (
     <header className="nav-dark sticky top-0 z-30 border-b border-[hsl(var(--bronze)/0.35)] bg-[hsl(var(--ink))] text-white">
       <TickerBar />
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-8">
-        <Link to="/app" className="flex shrink-0 items-center gap-2" aria-label="3x Hunter dashboard">
+        <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="3x Hunter home (public site)">
           <div className="flex h-8 w-8 items-center justify-center border border-white/80">
             <TrendingUp className="h-4 w-4 text-white" strokeWidth={2.5} />
           </div>
@@ -85,27 +76,6 @@ export function NavBar() {
             <p className="mt-0.5 hidden whitespace-nowrap text-[9px] uppercase tracking-[0.3em] text-neutral-400 xl:block">Opportunity Scanner</p>
           </div>
         </Link>
-
-        <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Your account">
-          {PRIVATE_TOP.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
-              {item.label}
-            </NavLink>
-          ))}
-          <MegaMenu
-            label="My tools"
-            tone="private"
-            active={PRIVATE_COLUMNS.some((c) => c.items.some((i) => i.to !== '/app' && location.pathname.startsWith(i.to))) && !PRIVATE_TOP.some((t) => t.to !== '/app' && location.pathname.startsWith(t.to))}
-            columns={PRIVATE_COLUMNS}
-            intro={{ eyebrow: 'Your account · private', title: 'Your 3x Hunter', body: 'Everything here is tied to your login: lists, portfolios, bots, alerts and billing. Only you can see it.' }}
-          />
-          <MegaMenu
-            label="Public site"
-            tone="public"
-            columns={PUBLIC_MARKETS}
-            intro={{ eyebrow: 'Open to everyone', title: 'The public site', body: 'News, methodology, track record and pricing. No login needed, safe to share.' }}
-          />
-        </nav>
 
         <div className="nav-controls flex items-center gap-2">
           <StockSearch
@@ -138,7 +108,7 @@ export function NavBar() {
             title={`Pull live prices, momentum, and volatility from Yahoo Finance${lastRefreshed ? ` (updated ${lastRefreshed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''}`}
           >
             <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-            <span className="hidden sm:inline xl:hidden">{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            <span className="hidden sm:inline">{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </Button>
           <InstallAppButton className="hidden 2xl:inline-flex" />
           <NotificationBell />
@@ -146,7 +116,7 @@ export function NavBar() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 w-8 p-0 xl:hidden"
+            className="h-8 w-8 p-0 lg:hidden"
             onClick={() => {
               setMenuOpen((v) => !v);
               setSearchOpen(false);
@@ -169,23 +139,10 @@ export function NavBar() {
       )}
 
       {menuOpen && (
-        <nav id="mobile-nav" className="border-t border-white/10 px-4 py-2 xl:hidden" aria-label="Mobile">
-          <div className="flex flex-col gap-1">
-            <p className="mega-eyebrow px-3 pt-2 text-[hsl(var(--bronze))]"><Lock className="mr-1 inline h-3 w-3" aria-hidden="true" />Your account</p>
-            {NAV_ITEMS.map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
-                {item.label}
-              </NavLink>
-            ))}
-            <p className="mega-eyebrow mt-2 border-t border-white/10 px-3 pt-3 text-[hsl(var(--live))]"><Globe className="mr-1 inline h-3 w-3" aria-hidden="true" />Public site</p>
-            {PUBLIC_MARKETS.flatMap((c) => c.items).filter((i) => !i.to.startsWith('/#')).map((item) => (
-              <NavLink key={item.to} to={item.to} className={linkClass}>
-                {item.label}
-              </NavLink>
-            ))}
-            <InstallAppButton variant="ghost" label="Install the app" className="justify-start px-3" />
-          </div>
-        </nav>
+        <div id="mobile-nav" className="max-h-[75vh] overflow-y-auto border-t border-white/10 bg-white px-3 py-4 text-neutral-900 lg:hidden">
+          <AppSidebar onNavigate={() => setMenuOpen(false)} />
+          <InstallAppButton variant="ghost" label="Install the app" className="mt-4 justify-start px-3" />
+        </div>
       )}
 
       {msg && (

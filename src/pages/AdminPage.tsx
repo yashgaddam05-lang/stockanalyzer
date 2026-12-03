@@ -37,7 +37,7 @@ export default function AdminPage() {
   }, [plan?.isAdmin]);
 
   if (planLoading) return <Skeleton className="h-40 w-full" />;
-  if (!plan?.isAdmin) return <Card className="p-8 text-center text-sm text-muted-foreground">This page is for 3x Hunter admins.</Card>;
+  if (!plan?.isAdmin) return <Card className="p-8 text-center text-sm text-muted-foreground">This page is for 3x Hunter employees.</Card>;
 
   async function toggle(enabled: boolean) {
     setBusy(true);
@@ -110,7 +110,7 @@ export default function AdminPage() {
           <ShieldCheck className="h-7 w-7" aria-hidden="true" />
           Admin
         </h1>
-        <p className="text-sm text-muted-foreground">Business numbers and site controls. Visible to admins only; enforced in the database.</p>
+        <p className="text-sm text-muted-foreground">Business numbers and site controls. Employees only; enforced in the database.</p>
       </div>
       {error && <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-800">{error}</p>}
 

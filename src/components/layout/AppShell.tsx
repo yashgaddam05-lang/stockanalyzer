@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 import { NavBar } from '@/components/layout/NavBar';
+import { AppSidebar } from '@/components/layout/AppSidebar';
 import { Footer } from '@/components/layout/Footer';
 import { Skeleton } from '@/components/ui/skeleton';
 import { OnboardingGate } from '@/components/auth/OnboardingGate';
@@ -32,11 +33,18 @@ export function AppShell({ children }: { children?: ReactNode }) {
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <NavBar />
       <GrowthTracker />
-      <main className="flex-1 w-full mx-auto max-w-6xl px-4 sm:px-8 py-8">
-        <OnboardingGate fallback={<PageFallback />}>
-          <Suspense fallback={<PageFallback />}>{children ?? <Outlet />}</Suspense>
-        </OnboardingGate>
-      </main>
+      <div className="mx-auto flex w-full max-w-[1440px] flex-1">
+        <aside className="hidden w-60 shrink-0 border-r border-border lg:block">
+          <AppSidebar className="sticky top-24 max-h-[calc(100vh-6rem)] overflow-y-auto px-3 py-6" />
+        </aside>
+        <main className="min-w-0 flex-1 px-4 py-8 sm:px-8">
+          <div className="mx-auto max-w-6xl">
+            <OnboardingGate fallback={<PageFallback />}>
+              <Suspense fallback={<PageFallback />}>{children ?? <Outlet />}</Suspense>
+            </OnboardingGate>
+          </div>
+        </main>
+      </div>
       <Footer />
       <Suspense fallback={null}>
         <AssistantWidget />
