@@ -9,6 +9,10 @@ Parameters:
   SiteDomain: { Type: String, Default: 3xhunter.com, Description: Live site checked by the uptime monitors }
   ApiHealthPath: { Type: String, Default: /api/status, Description: Cheap public API route that touches the database }
   AiBudgetUsd: { Type: Number, Default: 25, Description: Monthly cap for Claude on Bedrock before alerting }
+  EnableGuardDuty: { Type: String, Default: 'false', AllowedValues: ['true', 'false'], Description: 'GuardDuty needs the AWS Paid plan (Free plan returns 403); set true after upgrading' }
+
+Conditions:
+  GuardDutyOn: !Equals [!Ref EnableGuardDuty, 'true']
 
 Resources:
   # ---------- One alert topic for everything in this stack ----------
@@ -94,11 +98,13 @@ Resources:
   # ---------- Threat detection: stolen keys, crypto-mining, unusual logins ----------
   GuardDuty:
     Type: AWS::GuardDuty::Detector
+    Condition: GuardDutyOn
     Properties:
       Enable: true
       FindingPublishingFrequency: FIFTEEN_MINUTES
   GuardDutyFindingsRule:
     Type: AWS::Events::Rule
+    Condition: GuardDutyOn
     Properties:
       Name: 3xhunter-guardduty-findings
       Description: Email GuardDuty findings of medium severity or higher
