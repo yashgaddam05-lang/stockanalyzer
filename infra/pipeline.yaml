@@ -149,15 +149,17 @@ Resources:
       Topics: [!Ref PipelineAlerts]
       PolicyDocument:
         Version: '2012-10-17'
-        Statement: [{ Effect: Allow, Principal: { Service: codestar-notifications.amazonaws.com }, Action: sns:Publish, Resource: !Ref PipelineAlerts }]
+        Statement: [{ Effect: Allow, Principal: { Service: events.amazonaws.com }, Action: sns:Publish, Resource: !Ref PipelineAlerts }]
   PipelineFailureRule:
-    Type: AWS::CodeStarNotifications::NotificationRule
+    Type: AWS::Events::Rule
     Properties:
       Name: 3xhunter-pipeline-failed
-      DetailType: BASIC
-      Resource: !Sub 'arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:${Pipeline}'
-      EventTypeIds: [codepipeline-pipeline-pipeline-execution-failed]
-      Targets: [{ TargetType: SNS, TargetAddress: !Ref PipelineAlerts }]
+      Description: Email when a 3xhunter pipeline run fails
+      EventPattern:
+        source: [aws.codepipeline]
+        detail-type: [CodePipeline Pipeline Execution State Change]
+        detail: { pipeline: [!Ref Pipeline], state: [FAILED] }
+      Targets: [{ Id: email, Arn: !Ref PipelineAlerts }]
 
 Outputs:
   PipelineName: { Value: !Ref Pipeline }
