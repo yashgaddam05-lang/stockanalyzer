@@ -24,7 +24,7 @@ phases:
       - aws s3 cp agents/agents.zip "s3://$ARTIFACT_BUCKET/agents/$VERSION.zip" --only-show-errors
       - aws cloudformation validate-template --template-body file://infra/agents.yaml > /dev/null
       - >-
-        aws cloudformation deploy --stack-name 3xhunter-agents --template-file infra/agents.yaml
+        aws cloudformation deploy --stack-name hunter3x-agents --template-file infra/agents.yaml
         --role-arn "$CFN_ROLE_ARN" --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset
         --parameter-overrides ArtifactBucket="$ARTIFACT_BUCKET" ArtifactKey="agents/$VERSION.zip" Version="$VERSION" AlertEmail="$ALERT_EMAIL"
   post_build:
