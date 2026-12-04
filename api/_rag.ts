@@ -378,6 +378,8 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
   keywords: string | null;
   candidates: number;
   rerankFailed: boolean;
+  /** Rerank only: every candidate the reranker saw, in hybrid order, with its score and whether it made the final 6. */
+  considered: { id: number; title: string; section: string | null; hybrid_rank: number; rerank_score: number | null; kept: boolean; preview: string }[];
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
@@ -407,6 +409,7 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
   let usage: Usage = {};
   let chunks = found;
   let rerankFailed = false;
+  let considered: { id: number; title: string; section: string | null; hybrid_rank: number; rerank_score: number | null; kept: boolean; preview: string }[] = [];
   if (mode === 'rerank' && found.length) {
     const scores = await rerank(question, found, (u) => (usage = addUsage(usage, u))).catch(() => null);
     rerankFailed = !scores;
@@ -419,6 +422,16 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
       perDoc.set(c.doc_id, n);
       return oneCompany || n <= 2;
     }).slice(0, k);
+    const keptIds = new Set(chunks.map((c) => c.id));
+    considered = found.map((c, i) => ({
+      id: c.id,
+      title: c.title,
+      section: c.section,
+      hybrid_rank: i + 1,
+      rerank_score: scores?.get(i) ?? null,
+      kept: keptIds.has(c.id),
+      preview: c.content.split('\n').slice(1).join(' ').slice(0, 160),
+    }));
   }
   const t3 = Date.now();
 
@@ -442,6 +455,7 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
     keywords,
     candidates: found.length,
     rerankFailed,
+    considered,
     chunks,
     prompt,
     model: answerUsage.model ?? null,

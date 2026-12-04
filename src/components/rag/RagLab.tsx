@@ -228,6 +228,41 @@ export function RagLab() {
               ))}
             </ul>
           </li>
+          {result.mode === 'rerank' && result.considered.length > 0 && (
+            <li>
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  All {result.considered.length} candidates the reranker scored ({result.considered.filter((c) => c.kept).length} kept)
+                </summary>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b text-neutral-500">
+                        <th className="py-1 pr-3 font-medium">Hybrid #</th>
+                        <th className="py-1 pr-3 font-medium">Score</th>
+                        <th className="py-1 pr-3 font-medium">Result</th>
+                        <th className="py-1 pr-3 font-medium">Source</th>
+                        <th className="py-1 font-medium">Starts with</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.considered.map((c) => (
+                        <tr key={c.id} className={c.kept ? 'border-b' : 'border-b text-neutral-400'}>
+                          <td className="py-1 pr-3 tabular-nums">{c.hybrid_rank}</td>
+                          <td className="py-1 pr-3 tabular-nums">{c.rerank_score ?? '—'}/10</td>
+                          <td className="py-1 pr-3 font-medium">{c.kept ? 'Kept' : 'Dropped'}</td>
+                          <td className="py-1 pr-3">
+                            {c.title} · {c.section}
+                          </td>
+                          <td className="py-1">{c.preview}…</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </li>
+          )}
           <li>
             <details>
               <summary className="cursor-pointer font-semibold">3. Paste them into the prompt ({result.prompt.length.toLocaleString()} characters)</summary>

@@ -710,6 +710,7 @@ export type RagAnswer = {
   keywords: string | null;
   candidates: number;
   rerankFailed: boolean;
+  considered: { id: number; title: string; section: string | null; hybrid_rank: number; rerank_score: number | null; kept: boolean; preview: string }[];
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
