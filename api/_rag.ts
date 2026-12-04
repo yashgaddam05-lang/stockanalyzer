@@ -9,7 +9,7 @@
 
 import { supabaseAdmin, supabaseUrl } from './_supabase.js';
 import { completeChat, type Usage } from './_llm.js';
-import { costOf } from './_ai.js';
+import { addUsage, costOf } from './_ai.js';
 
 const CHUNK_CHARS = 1400; // ~350 tokens; gte-small reads at most 512 tokens
 const OVERLAP_CHARS = 200; // carried into the next chunk so a sentence on the boundary survives in one piece
@@ -19,6 +19,9 @@ const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
 // ~5 KB per chunk and ~110 chunks per 10-K: 250 filings keep the database near 400 MB, under the Free plan's 500 MB.
 // Raise RAG_MAX_FILINGS after moving to Supabase Pro.
 const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 250);
+const RERANK_CANDIDATES = 20; // hybrid hands the reranker this many (rag_hybrid's maximum)
+const RERANK_SNIPPET = 700; // characters of each candidate the reranker reads
+const RERANK_MODELS = ['anthropic/claude-haiku-5.5'];
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
 
 export type RagChunk = {
@@ -35,9 +38,12 @@ export type RagChunk = {
   vec_rank?: number | null;
   kw_rank?: number | null;
   score?: number;
+  /** Rerank only: place in the hybrid candidate list (1-based) and the 0-10 relevance score the reranker gave. */
+  hybrid_rank?: number;
+  rerank_score?: number | null;
 };
 
-export type RagMode = 'naive' | 'hybrid';
+export type RagMode = 'naive' | 'hybrid' | 'rerank';
 
 function anonKey(): string {
   return process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? process.env.DATABASE_ANON_KEY ?? '';
@@ -315,45 +321,110 @@ function keywordText(question: string): string {
   return stripped.length >= 3 ? stripped : question;
 }
 
+const RERANK_SYSTEM = `You rank search results for a stock research assistant.
+For each numbered passage, score 0-10 how directly it helps answer the question:
+10 = states the answer, 6 = clearly relevant detail, 3 = same topic but does not answer, 0 = unrelated.
+Judge only relevance, not writing quality. Reply with JSON only, every passage scored, no prose:
+{"scores":[[1,7],[2,0],...]}`;
+
+/**
+ * Second opinion on the candidates: retrieval ranks by vector distance and word overlap, which can't tell a passage that
+ * answers the question from one that merely shares its words. A model reads the question and each candidate together and
+ * scores relevance. Returns the candidates re-sorted, or null if the reply can't be parsed (the caller keeps hybrid order).
+ */
+async function rerank(question: string, candidates: RagChunk[], onUsage: (u: Usage) => void): Promise<Map<number, number> | null> {
+  const list = candidates
+    .map((c, i) => `[${i + 1}] ${c.content.slice(0, RERANK_SNIPPET).replace(/\s+/g, ' ')}`)
+    .join('\n\n');
+  const reply = await completeChat({
+    tier: 'member',
+    models: RERANK_MODELS,
+    system: [{ text: RERANK_SYSTEM }],
+    messages: [{ role: 'user', content: `Question: ${question}\n\nPassages:\n${list}` }],
+    maxTokens: 3000,
+    effort: 'low',
+    onUsage,
+  });
+  const json = reply.match(/\{[\s\S]*\}/)?.[0];
+  if (!json) return null;
+  try {
+    const pairs = (JSON.parse(json) as { scores?: unknown }).scores;
+    if (!Array.isArray(pairs)) return null;
+    const scores = new Map<number, number>();
+    for (const pair of pairs) {
+      if (!Array.isArray(pair)) continue;
+      const [n, score] = pair.map(Number);
+      if (Number.isInteger(n) && n >= 1 && n <= candidates.length && Number.isFinite(score)) scores.set(n - 1, Math.max(0, Math.min(10, score)));
+    }
+    return scores.size >= Math.ceil(candidates.length / 2) ? scores : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The RAG loop: embed the question, retrieve chunks, paste them into the prompt, ask Claude.
  * naive:  the k chunks nearest the question's vector. Nothing else.
  * hybrid: if the question names companies, search only their chunks. Run vector search and keyword search (top 40 each),
  *         merge them with reciprocal rank fusion, and when no company is named allow at most 2 chunks per document so
  *         the answer sees several companies instead of six slices of one filing.
+ * rerank: hybrid, but take 20 candidates (up to 4 per filing), have a model score each one's relevance 0-10, and keep the
+ *         best k (still at most 2 per filing when no single company is named).
  */
 export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): Promise<{
   answer: string;
   mode: RagMode;
   tickers: string[];
   keywords: string | null;
+  candidates: number;
+  rerankFailed: boolean;
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
   usage: Usage;
   costUsd: number;
-  ms: { embed: number; search: number; answer: number };
+  ms: { embed: number; search: number; rerank: number; answer: number };
 }> {
+  const hybridLike = mode !== 'naive';
   const t0 = Date.now();
-  const [[vector], tickers] = await Promise.all([embed([question]), mode === 'hybrid' ? detectTickers(question) : Promise.resolve([] as string[])]);
+  const [[vector], tickers] = await Promise.all([embed([question]), hybridLike ? detectTickers(question) : Promise.resolve([] as string[])]);
   const t1 = Date.now();
-  const keywords = mode === 'hybrid' ? keywordText(question) : null;
-  const { data, error } =
-    mode === 'hybrid'
-      ? await supabaseAdmin.rpc('rag_hybrid', {
-          query_text: keywords,
-          query_embedding: JSON.stringify(vector),
-          match_count: k,
-          filter_tickers: tickers.length ? tickers : null,
-          per_doc: tickers.length === 1 ? 99 : 2,
-        })
-      : await supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: k });
+  const keywords = hybridLike ? keywordText(question) : null;
+  const oneCompany = tickers.length === 1;
+  const { data, error } = hybridLike
+    ? await supabaseAdmin.rpc('rag_hybrid', {
+        query_text: keywords,
+        query_embedding: JSON.stringify(vector),
+        match_count: mode === 'rerank' ? RERANK_CANDIDATES : k,
+        filter_tickers: tickers.length ? tickers : null,
+        per_doc: oneCompany ? 99 : mode === 'rerank' ? 4 : 2,
+      })
+    : await supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: k });
   if (error) throw error;
-  const chunks = (data ?? []) as RagChunk[];
+  const found = (data ?? []) as RagChunk[];
   const t2 = Date.now();
+
+  let usage: Usage = {};
+  let chunks = found;
+  let rerankFailed = false;
+  if (mode === 'rerank' && found.length) {
+    const scores = await rerank(question, found, (u) => (usage = addUsage(usage, u))).catch(() => null);
+    rerankFailed = !scores;
+    const scored = found.map((c, i) => ({ ...c, hybrid_rank: i + 1, rerank_score: scores?.get(i) ?? null }));
+    // Highest score first; ties and unscored passages keep their hybrid order.
+    scored.sort((a, b) => (b.rerank_score ?? -1) - (a.rerank_score ?? -1) || a.hybrid_rank - b.hybrid_rank);
+    const perDoc = new Map<number, number>();
+    chunks = scored.filter((c) => {
+      const n = (perDoc.get(c.doc_id) ?? 0) + 1;
+      perDoc.set(c.doc_id, n);
+      return oneCompany || n <= 2;
+    }).slice(0, k);
+  }
+  const t3 = Date.now();
+
   const context = chunks.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n');
   const prompt = `<excerpts>\n${context || '(no excerpts found)'}\n</excerpts>\n\nQuestion: ${question}`;
-  let usage: Usage = {};
+  let answerUsage: Usage = {};
   const answer = await completeChat({
     tier: 'member',
     models: ANSWER_MODELS,
@@ -361,18 +432,21 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
     messages: [{ role: 'user', content: prompt }],
     maxTokens: 1200,
     effort: 'low',
-    onUsage: (u) => (usage = u),
+    onUsage: (u) => (answerUsage = u),
   });
+  const total = addUsage(answerUsage, usage);
   return {
     answer: answer.trim(),
     mode,
     tickers,
     keywords,
+    candidates: found.length,
+    rerankFailed,
     chunks,
     prompt,
-    model: usage.model ?? null,
-    usage,
-    costUsd: costOf(usage),
-    ms: { embed: t1 - t0, search: t2 - t1, answer: Date.now() - t2 },
+    model: answerUsage.model ?? null,
+    usage: total,
+    costUsd: costOf(total),
+    ms: { embed: t1 - t0, search: t2 - t1, rerank: t3 - t2, answer: Date.now() - t3 },
   };
 }

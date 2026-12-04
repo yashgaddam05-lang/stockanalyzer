@@ -2,7 +2,7 @@ import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, type
 import { askRag, ragStats, runRagIngest } from '../_rag.js';
 
 // GET  /api/rag                                 -> admins: what is indexed (documents, chunks, latest)
-// POST /api/rag { action: 'ask', question, k, mode } -> admins: run the RAG loop (mode naive | hybrid) and return every step
+// POST /api/rag { action: 'ask', question, k, mode } -> admins: run the RAG loop (mode naive | hybrid | rerank) and return every step
 // POST /api/rag { action: 'ingest' }            -> admins: index the next few 10-Ks and any new research briefs
 export default async function handler(request: ApiRequest, response: ApiResponse): Promise<void> {
   if (request.method !== 'GET' && request.method !== 'POST') {
@@ -34,7 +34,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
         return;
       }
       const k = Math.min(Math.max(Number(body.k) || 6, 1), 12);
-      response.status(200).json(await askRag(question, k, body.mode === 'hybrid' ? 'hybrid' : 'naive'));
+      response.status(200).json(await askRag(question, k, body.mode === 'hybrid' || body.mode === 'rerank' ? body.mode : 'naive'));
       return;
     }
     if (body.action === 'ingest') {

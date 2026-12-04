@@ -699,19 +699,23 @@ export type RagChunk = {
   vec_rank?: number | null;
   kw_rank?: number | null;
   score?: number;
+  hybrid_rank?: number;
+  rerank_score?: number | null;
 };
-export type RagMode = 'naive' | 'hybrid';
+export type RagMode = 'naive' | 'hybrid' | 'rerank';
 export type RagAnswer = {
   answer: string;
   mode: RagMode;
   tickers: string[];
   keywords: string | null;
+  candidates: number;
+  rerankFailed: boolean;
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
   usage: { inputTokens?: number; outputTokens?: number };
   costUsd: number;
-  ms: { embed: number; search: number; answer: number };
+  ms: { embed: number; search: number; rerank: number; answer: number };
 };
 
 export function getRagStats(): Promise<RagStats> {

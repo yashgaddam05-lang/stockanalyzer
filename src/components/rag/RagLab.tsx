@@ -59,7 +59,9 @@ export function RagLab() {
     }
   };
 
-  const top = result?.chunks[0]?.similarity ?? 1;
+  const top = Math.max(...(result?.chunks.map((c) => c.similarity) ?? [1]), 0.001);
+  const hybridLike = result ? result.mode !== 'naive' : false;
+  const MODE_LABEL: Record<RagMode, string> = { naive: 'Naive', hybrid: 'Hybrid', rerank: 'Hybrid + rerank' };
 
   return (
     <Card className="space-y-5 p-6">
@@ -71,7 +73,8 @@ export function RagLab() {
           <p className="mt-1 max-w-2xl text-sm text-neutral-600">
             Questions answered only from indexed 10-K text (Risk Factors and MD&amp;A) and our research briefs. Naive: vector search
             only. Hybrid: filter to the companies named, run vector and keyword search, and merge the two rankings. Ask the same
-            question in both modes to compare.
+            question in each mode to compare. Rerank: hybrid finds 20 candidates, then Claude scores each 0-10 for how directly it
+            answers the question, and the best 6 go to the answer.
           </p>
         </div>
         <Button variant="outline" onClick={ingest} disabled={busy !== null}>
@@ -120,7 +123,7 @@ export function RagLab() {
           maxLength={500}
         />
         <div role="radiogroup" aria-label="Retrieval mode" className="flex overflow-hidden rounded-md border text-sm">
-          {(['naive', 'hybrid'] as const).map((m) => (
+          {(['naive', 'hybrid', 'rerank'] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -129,7 +132,7 @@ export function RagLab() {
               onClick={() => setMode(m)}
               className={mode === m ? 'bg-[hsl(var(--ink))] px-3 py-2 font-medium text-white' : 'px-3 py-2 text-neutral-700 hover:bg-neutral-100'}
             >
-              {m === 'naive' ? 'Naive' : 'Hybrid'}
+              {m === 'naive' ? 'Naive' : m === 'hybrid' ? 'Hybrid' : 'Rerank'}
             </button>
           ))}
         </div>
@@ -162,11 +165,11 @@ export function RagLab() {
         <ol className="space-y-4 text-sm">
           <li>
             <p className="font-semibold">
-              1. Read the question · {result.ms.embed} ms · {result.mode === 'hybrid' ? 'Hybrid' : 'Naive'}
+              1. Read the question · {result.ms.embed} ms · {MODE_LABEL[result.mode]}
             </p>
             <p className="text-neutral-600">
               The question became a vector of 384 numbers with gte-small, the same model used on every chunk.
-              {result.mode === 'hybrid' && (
+              {hybridLike && (
                 <>
                   {' '}
                   Companies named: <b>{result.tickers.length ? result.tickers.join(', ') : 'none, so every company is searched (at most 2 chunks per filing)'}</b>.
@@ -177,10 +180,16 @@ export function RagLab() {
           </li>
           <li>
             <p className="font-semibold">
-              2. Find the {result.chunks.length} nearest chunks · {result.ms.search} ms
+              {result.mode === 'rerank'
+                ? `2. Find ${result.candidates} candidates, rerank, keep ${result.chunks.length} · search ${result.ms.search} ms · rerank ${(result.ms.rerank / 1000).toFixed(1)} s`
+                : `2. Find the ${result.chunks.length} nearest chunks · ${result.ms.search} ms`}
             </p>
             <p className="mb-2 text-neutral-600">
-              {result.mode === 'hybrid'
+              {result.mode === 'rerank'
+                ? result.rerankFailed
+                  ? 'The reranker’s reply could not be read, so these are in hybrid order.'
+                  : 'Hybrid search found the candidates (up to 4 per filing). Claude then read the question with each one and scored it 0-10 for how directly it answers; the highest scores win, still at most 2 per filing when no single company is named.'
+                : result.mode === 'hybrid'
                 ? 'Top 40 by meaning and top 40 by keywords, merged with reciprocal rank fusion: each list adds 1/(60 + rank), so a chunk high on both wins.'
                 : 'Ranked by cosine similarity only. No company filter, no keyword match, no reranking.'}
             </p>
@@ -197,6 +206,12 @@ export function RagLab() {
                       </span>
                       {c.similarity.toFixed(3)}
                     </span>
+                    {result.mode === 'rerank' && (
+                      <span className="w-full text-xs text-neutral-500 tabular-nums">
+                        Rerank score <b className="text-neutral-800">{c.rerank_score ?? '—'}</b>/10 · was #{c.hybrid_rank} in hybrid order · meaning rank{' '}
+                        {c.vec_rank ?? '—'} · keyword rank {c.kw_rank ?? '—'}
+                      </span>
+                    )}
                     {result.mode === 'hybrid' && (
                       <span className="w-full text-xs text-neutral-500 tabular-nums">
                         Meaning rank {c.vec_rank ?? '—'} · keyword rank {c.kw_rank ?? '—'} · fused score {(c.score ?? 0).toFixed(4)}
