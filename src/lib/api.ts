@@ -696,9 +696,16 @@ export type RagChunk = {
   title: string;
   url: string | null;
   published_at: string | null;
+  vec_rank?: number | null;
+  kw_rank?: number | null;
+  score?: number;
 };
+export type RagMode = 'naive' | 'hybrid';
 export type RagAnswer = {
   answer: string;
+  mode: RagMode;
+  tickers: string[];
+  keywords: string | null;
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
@@ -711,8 +718,8 @@ export function getRagStats(): Promise<RagStats> {
   return request<RagStats>('/api/rag');
 }
 
-export function askRag(question: string, k = 6): Promise<RagAnswer> {
-  return request<RagAnswer>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ask', question, k }) });
+export function askRag(question: string, k = 6, mode: RagMode = 'hybrid'): Promise<RagAnswer> {
+  return request<RagAnswer>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ask', question, k, mode }) });
 }
 
 export function ingestRag(): Promise<{ research: number; filings: number; log: string[]; stats: RagStats }> {

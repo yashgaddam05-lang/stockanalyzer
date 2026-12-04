@@ -31,7 +31,13 @@ export type RagChunk = {
   title: string;
   url: string | null;
   published_at: string | null;
+  /** Hybrid only: place in the vector list and the keyword list (null = not in that list), and the fused RRF score. */
+  vec_rank?: number | null;
+  kw_rank?: number | null;
+  score?: number;
 };
+
+export type RagMode = 'naive' | 'hybrid';
 
 function anonKey(): string {
   return process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? process.env.DATABASE_ANON_KEY ?? '';
@@ -276,9 +282,51 @@ Answer ONLY from the numbered excerpts provided. Cite each fact with its excerpt
 If the excerpts do not contain the answer, say so plainly instead of guessing. Keep it under 200 words.
 This is research, not investment advice.`;
 
-/** The whole naive RAG loop: embed the question, take the k nearest chunks, paste them into the prompt, ask Claude. */
-export async function askRag(question: string, k = 6): Promise<{
+// Names people use for indexed companies, beyond the ticker and the first word of the company name.
+const ALIASES: Record<string, string[]> = { google: ['GOOG', 'GOOGL'], alphabet: ['GOOG', 'GOOGL'], facebook: ['META'], instagram: ['META'], lilly: ['LLY'] };
+// Uppercase words that are also tickers but almost always mean something else in a question.
+const NOT_TICKERS = new Set(['AI', 'A', 'I', 'IT', 'ON', 'ALL', 'ARE', 'CAN', 'BE', 'NOW', 'SO', 'OR', 'AN', 'US', 'CEO', 'CFO', 'EPS', 'ETF', 'IPO', 'SEC', 'MD']);
+// Words that appear in nearly every filing ("the Company ...") or only shape the question; they add noise to keyword search.
+// First words of company names that are ordinary words too ("Advanced Micro Devices" must not match "advanced chips").
+const GENERIC_NAMES = new Set(['advanced', 'american', 'general', 'first', 'united', 'international', 'global', 'national', 'applied', 'eli', 'new', 'digital', 'super']);
+const FILLER = /\b(compan(y|ies)|corporation|inc|business|which|what|how|does|do|did|say|says|said|describe|describes|tell|me|about|their|its|the|a|an|of|for|in|on|to|is|are)\b/gi;
+
+/** Companies named in the question, by ticker ("NVDA") or by name ("Nvidia", "Apple's"), limited to companies we have indexed. */
+export async function detectTickers(question: string): Promise<string[]> {
+  const { data: docs } = await supabaseAdmin.from('rag_documents').select('ticker').not('ticker', 'is', null).limit(5000);
+  const indexed = new Set(((docs ?? []) as { ticker: string }[]).map((d) => d.ticker));
+  const { data: rows } = await supabaseAdmin.from('stocks').select('ticker, company_name').in('ticker', [...indexed]);
+  const found = new Set<string>();
+  for (const word of question.match(/\b[A-Z]{2,5}\b/g) ?? []) if (indexed.has(word) && !NOT_TICKERS.has(word)) found.add(word);
+  const lower = question.toLowerCase();
+  for (const r of (rows ?? []) as { ticker: string; company_name: string | null }[]) {
+    const name = (r.company_name ?? '').toLowerCase().replace(/^the\s+/, '').split(/[\s.,(]+/)[0];
+    if (name.length >= 3 && !GENERIC_NAMES.has(name) && new RegExp(`\\b${name.replace(/[^a-z0-9]/g, '')}\\b`).test(lower)) found.add(r.ticker);
+  }
+  for (const [alias, tickers] of Object.entries(ALIASES)) {
+    if (new RegExp(`\\b${alias}\\b`).test(lower)) tickers.filter((t) => indexed.has(t)).forEach((t) => found.add(t));
+  }
+  return [...found];
+}
+
+/** The question minus filler words, for the keyword half of hybrid. */
+function keywordText(question: string): string {
+  const stripped = question.replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+  return stripped.length >= 3 ? stripped : question;
+}
+
+/**
+ * The RAG loop: embed the question, retrieve chunks, paste them into the prompt, ask Claude.
+ * naive:  the k chunks nearest the question's vector. Nothing else.
+ * hybrid: if the question names companies, search only their chunks. Run vector search and keyword search (top 40 each),
+ *         merge them with reciprocal rank fusion, and when no company is named allow at most 2 chunks per document so
+ *         the answer sees several companies instead of six slices of one filing.
+ */
+export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): Promise<{
   answer: string;
+  mode: RagMode;
+  tickers: string[];
+  keywords: string | null;
   chunks: RagChunk[];
   prompt: string;
   model: string | null;
@@ -287,9 +335,19 @@ export async function askRag(question: string, k = 6): Promise<{
   ms: { embed: number; search: number; answer: number };
 }> {
   const t0 = Date.now();
-  const [vector] = await embed([question]);
+  const [[vector], tickers] = await Promise.all([embed([question]), mode === 'hybrid' ? detectTickers(question) : Promise.resolve([] as string[])]);
   const t1 = Date.now();
-  const { data, error } = await supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: k });
+  const keywords = mode === 'hybrid' ? keywordText(question) : null;
+  const { data, error } =
+    mode === 'hybrid'
+      ? await supabaseAdmin.rpc('rag_hybrid', {
+          query_text: keywords,
+          query_embedding: JSON.stringify(vector),
+          match_count: k,
+          filter_tickers: tickers.length ? tickers : null,
+          per_doc: tickers.length === 1 ? 99 : 2,
+        })
+      : await supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: k });
   if (error) throw error;
   const chunks = (data ?? []) as RagChunk[];
   const t2 = Date.now();
@@ -305,5 +363,16 @@ export async function askRag(question: string, k = 6): Promise<{
     effort: 'low',
     onUsage: (u) => (usage = u),
   });
-  return { answer: answer.trim(), chunks, prompt, model: usage.model ?? null, usage, costUsd: costOf(usage), ms: { embed: t1 - t0, search: t2 - t1, answer: Date.now() - t2 } };
+  return {
+    answer: answer.trim(),
+    mode,
+    tickers,
+    keywords,
+    chunks,
+    prompt,
+    model: usage.model ?? null,
+    usage,
+    costUsd: costOf(usage),
+    ms: { embed: t1 - t0, search: t2 - t1, answer: Date.now() - t2 },
+  };
 }

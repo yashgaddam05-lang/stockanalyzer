@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpenText, ExternalLink, Loader2, Search } from 'lucide-react';
 import { ApiError, askRag, getRagStats, ingestRag } from '@/lib/api';
-import type { RagAnswer, RagStats } from '@/lib/api';
+import type { RagAnswer, RagMode, RagStats } from '@/lib/api';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 
@@ -20,6 +20,7 @@ export function RagLab() {
   const [stats, setStats] = useState<RagStats | null>(null);
   const [question, setQuestion] = useState('');
   const [k, setK] = useState(6);
+  const [mode, setMode] = useState<RagMode>('hybrid');
   const [result, setResult] = useState<RagAnswer | null>(null);
   const [busy, setBusy] = useState<'ask' | 'ingest' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export function RagLab() {
     setBusy('ask');
     setError(null);
     try {
-      setResult(await askRag(q.trim(), k));
+      setResult(await askRag(q.trim(), k, mode));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -65,11 +66,12 @@ export function RagLab() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <BookOpenText className="h-5 w-5" aria-hidden="true" /> RAG lab (naive)
+            <BookOpenText className="h-5 w-5" aria-hidden="true" /> RAG lab
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-neutral-600">
-            Questions answered only from indexed 10-K text (Risk Factors and MD&amp;A) and our research briefs. Naive means vector
-            search only: the question becomes 384 numbers, the closest chunks win, and Claude answers from them alone.
+            Questions answered only from indexed 10-K text (Risk Factors and MD&amp;A) and our research briefs. Naive: vector search
+            only. Hybrid: filter to the companies named, run vector and keyword search, and merge the two rankings. Ask the same
+            question in both modes to compare.
           </p>
         </div>
         <Button variant="outline" onClick={ingest} disabled={busy !== null}>
@@ -117,6 +119,20 @@ export function RagLab() {
           className="min-w-0 flex-1 rounded-md border px-3 py-2 text-base"
           maxLength={500}
         />
+        <div role="radiogroup" aria-label="Retrieval mode" className="flex overflow-hidden rounded-md border text-sm">
+          {(['naive', 'hybrid'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={mode === m}
+              onClick={() => setMode(m)}
+              className={mode === m ? 'bg-[hsl(var(--ink))] px-3 py-2 font-medium text-white' : 'px-3 py-2 text-neutral-700 hover:bg-neutral-100'}
+            >
+              {m === 'naive' ? 'Naive' : 'Hybrid'}
+            </button>
+          ))}
+        </div>
         <label className="flex items-center gap-2 text-sm text-neutral-600">
           Top
           <select value={k} onChange={(e) => setK(Number(e.target.value))} className="rounded-md border px-2 py-2">
@@ -145,14 +161,29 @@ export function RagLab() {
       {result && (
         <ol className="space-y-4 text-sm">
           <li>
-            <p className="font-semibold">1. Embed the question · {result.ms.embed} ms</p>
-            <p className="text-neutral-600">The question became a vector of 384 numbers with gte-small, the same model used on every chunk.</p>
+            <p className="font-semibold">
+              1. Read the question · {result.ms.embed} ms · {result.mode === 'hybrid' ? 'Hybrid' : 'Naive'}
+            </p>
+            <p className="text-neutral-600">
+              The question became a vector of 384 numbers with gte-small, the same model used on every chunk.
+              {result.mode === 'hybrid' && (
+                <>
+                  {' '}
+                  Companies named: <b>{result.tickers.length ? result.tickers.join(', ') : 'none, so every company is searched (at most 2 chunks per filing)'}</b>.
+                  Keyword search used: <b>{result.keywords}</b>.
+                </>
+              )}
+            </p>
           </li>
           <li>
             <p className="font-semibold">
               2. Find the {result.chunks.length} nearest chunks · {result.ms.search} ms
             </p>
-            <p className="mb-2 text-neutral-600">Ranked by cosine similarity only. No ticker filter, no keyword match, no reranking.</p>
+            <p className="mb-2 text-neutral-600">
+              {result.mode === 'hybrid'
+                ? 'Top 40 by meaning and top 40 by keywords, merged with reciprocal rank fusion: each list adds 1/(60 + rank), so a chunk high on both wins.'
+                : 'Ranked by cosine similarity only. No company filter, no keyword match, no reranking.'}
+            </p>
             <ul className="space-y-2">
               {result.chunks.map((c, i) => (
                 <li key={c.id} className="rounded-md border p-3">
@@ -166,6 +197,11 @@ export function RagLab() {
                       </span>
                       {c.similarity.toFixed(3)}
                     </span>
+                    {result.mode === 'hybrid' && (
+                      <span className="w-full text-xs text-neutral-500 tabular-nums">
+                        Meaning rank {c.vec_rank ?? '—'} · keyword rank {c.kw_rank ?? '—'} · fused score {(c.score ?? 0).toFixed(4)}
+                      </span>
+                    )}
                   </div>
                   <p className="line-clamp-3 whitespace-pre-line text-neutral-700">{c.content.split('\n').slice(1).join('\n')}</p>
                   {c.url && (
