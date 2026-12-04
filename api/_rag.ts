@@ -13,8 +13,8 @@ import { costOf } from './_ai.js';
 
 const CHUNK_CHARS = 1400; // ~350 tokens; gte-small reads at most 512 tokens
 const OVERLAP_CHARS = 200; // carried into the next chunk so a sentence on the boundary survives in one piece
-const EMBED_BATCH = 4; // texts per rag-embed call (free-plan CPU limit)
-const EMBED_PARALLEL = 4;
+const EMBED_BATCH = 2; // texts per rag-embed call: ~0.9s CPU, safely under the free plan's ~2s per request
+const EMBED_PARALLEL = 3;
 const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
 
@@ -49,7 +49,7 @@ async function edge(name: string, body: unknown, timeoutMs: number): Promise<Res
   }
 }
 
-/** Text -> 384-number unit vectors. Batches of 4, four batches in flight, one retry per batch. */
+/** Text -> 384-number unit vectors. Batches of 2, three in flight, up to three retries (HTTP 546 = CPU limit hit). */
 export async function embed(texts: string[]): Promise<number[][]> {
   const batches: string[][] = [];
   for (let i = 0; i < texts.length; i += EMBED_BATCH) batches.push(texts.slice(i, i + EMBED_BATCH));
@@ -65,7 +65,8 @@ export async function embed(texts: string[]): Promise<number[][]> {
           out[i] = data.embeddings;
           break;
         }
-        if (attempt >= 1) throw new Error(`Embedding failed (HTTP ${res?.status ?? 'timeout'}).`);
+        if (attempt >= 3) throw new Error(`Embedding failed (HTTP ${res?.status ?? 'timeout'}).`);
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
       }
     }
   };
@@ -181,12 +182,16 @@ async function ingestResearch(deadline: number, log: string[]): Promise<number> 
     if (Date.now() > deadline) break;
     if (have.has(`research:${r.id}`) || !r.content?.trim()) continue;
     const day = r.created_at.slice(0, 10);
-    const n = await store(
-      { source: 'research', ticker: r.ticker, form: null, title: `${r.ticker ?? 'Market'} research brief, ${day}`, url: null, published_at: day, source_key: `research:${r.id}` },
-      [{ section: 'Research brief', text: r.content }],
-    );
-    log.push(`research ${r.ticker ?? 'market'} ${day}: ${n} chunks`);
-    done++;
+    try {
+      const n = await store(
+        { source: 'research', ticker: r.ticker, form: null, title: `${r.ticker ?? 'Market'} research brief, ${day}`, url: null, published_at: day, source_key: `research:${r.id}` },
+        [{ section: 'Research brief', text: r.content }],
+      );
+      log.push(`research ${r.ticker ?? 'market'} ${day}: ${n} chunks`);
+      done++;
+    } catch (error) {
+      log.push(`research ${r.ticker ?? 'market'} ${day}: failed (${(error as Error).message})`);
+    }
   }
   return done;
 }
@@ -222,12 +227,16 @@ async function ingestFilings(deadline: number, max: number, log: string[]): Prom
       log.push(`${f.ticker} 10-K: sections not found, skipped`);
       continue;
     }
-    const n = await store(
-      { source: 'sec', ticker: f.ticker, form: '10-K', title: `${f.ticker} 10-K filed ${f.filed_at}`, url: f.primary_doc_url, published_at: f.filed_at, source_key: f.accession_no },
-      parts,
-    );
-    log.push(`${f.ticker} 10-K: ${n} chunks`);
-    done++;
+    try {
+      const n = await store(
+        { source: 'sec', ticker: f.ticker, form: '10-K', title: `${f.ticker} 10-K filed ${f.filed_at}`, url: f.primary_doc_url, published_at: f.filed_at, source_key: f.accession_no },
+        parts,
+      );
+      log.push(`${f.ticker} 10-K: ${n} chunks`);
+      done++;
+    } catch (error) {
+      log.push(`${f.ticker} 10-K: failed (${(error as Error).message})`);
+    }
   }
   return done;
 }
