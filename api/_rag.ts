@@ -363,13 +363,42 @@ async function rerank(question: string, candidates: RagChunk[], onUsage: (u: Usa
 }
 
 /**
+ * Picks k reranked chunks across companies. `sorted` is best score first, ties in hybrid order. Among chunks with the
+ * same score, a company not yet picked goes ahead of a second chunk from one already picked; at most 2 per filing.
+ * Why: a coarse scorer gives many chunks 10/10, and plain hybrid order then fills every slot with the first 3 companies.
+ */
+export function pickSpread<T extends { doc_id: number; ticker: string | null; rerank_score?: number | null }>(sorted: T[], k: number): T[] {
+  const remaining = [...sorted];
+  const picked: T[] = [];
+  const perDoc = new Map<number, number>();
+  const companies = new Set<string>();
+  const company = (c: T) => c.ticker ?? `doc:${c.doc_id}`;
+  const open = (c: T) => (perDoc.get(c.doc_id) ?? 0) < 2;
+  while (picked.length < k && remaining.length) {
+    const top = remaining[0].rerank_score ?? -1;
+    const tier = remaining.filter((c) => (c.rerank_score ?? -1) === top);
+    const next = tier.find((c) => open(c) && !companies.has(company(c))) ?? tier.find(open);
+    if (!next) {
+      // Every chunk at this score is from a filing that already has 2: move on to the next score.
+      for (const c of tier) remaining.splice(remaining.indexOf(c), 1);
+      continue;
+    }
+    remaining.splice(remaining.indexOf(next), 1);
+    picked.push(next);
+    perDoc.set(next.doc_id, (perDoc.get(next.doc_id) ?? 0) + 1);
+    companies.add(company(next));
+  }
+  return picked;
+}
+
+/**
  * The RAG loop: embed the question, retrieve chunks, paste them into the prompt, ask Claude.
  * naive:  the k chunks nearest the question's vector. Nothing else.
  * hybrid: if the question names companies, search only their chunks. Run vector search and keyword search (top 40 each),
  *         merge them with reciprocal rank fusion, and when no company is named allow at most 2 chunks per document so
  *         the answer sees several companies instead of six slices of one filing.
  * rerank: hybrid, but take 20 candidates (up to 4 per filing), have a model score each one's relevance 0-10, and keep the
- *         best k (still at most 2 per filing when no single company is named).
+ *         best k. On a tied score a company not yet picked goes first; at most 2 per filing when no single company is named.
  */
 export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): Promise<{
   answer: string;
@@ -416,12 +445,7 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
     const scored = found.map((c, i) => ({ ...c, hybrid_rank: i + 1, rerank_score: scores?.get(i) ?? null }));
     // Highest score first; ties and unscored passages keep their hybrid order.
     scored.sort((a, b) => (b.rerank_score ?? -1) - (a.rerank_score ?? -1) || a.hybrid_rank - b.hybrid_rank);
-    const perDoc = new Map<number, number>();
-    chunks = scored.filter((c) => {
-      const n = (perDoc.get(c.doc_id) ?? 0) + 1;
-      perDoc.set(c.doc_id, n);
-      return oneCompany || n <= 2;
-    }).slice(0, k);
+    chunks = oneCompany ? scored.slice(0, k) : pickSpread(scored, k);
     const keptIds = new Set(chunks.map((c) => c.id));
     considered = found.map((c, i) => ({
       id: c.id,

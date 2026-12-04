@@ -188,7 +188,7 @@ export function RagLab() {
               {result.mode === 'rerank'
                 ? result.rerankFailed
                   ? 'The reranker’s reply could not be read, so these are in hybrid order.'
-                  : 'Hybrid search found the candidates (up to 4 per filing). Claude then read the question with each one and scored it 0-10 for how directly it answers; the highest scores win, still at most 2 per filing when no single company is named.'
+                  : 'Hybrid search found the candidates (up to 4 per filing). Claude then read the question with each one and scored it 0-10 for how directly it answers; the highest scores win. On a tied score a company not yet picked goes first, and no filing gives more than 2 when no single company is named.'
                 : result.mode === 'hybrid'
                 ? 'Top 40 by meaning and top 40 by keywords, merged with reciprocal rank fusion: each list adds 1/(60 + rank), so a chunk high on both wins.'
                 : 'Ranked by cosine similarity only. No company filter, no keyword match, no reranking.'}
