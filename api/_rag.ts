@@ -16,6 +16,9 @@ const OVERLAP_CHARS = 200; // carried into the next chunk so a sentence on the b
 const EMBED_BATCH = 2; // texts per rag-embed call: ~0.9s CPU, safely under the free plan's ~2s per request
 const EMBED_PARALLEL = 3;
 const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
+// ~5 KB per chunk and ~110 chunks per 10-K: 250 filings keep the database near 400 MB, under the Free plan's 500 MB.
+// Raise RAG_MAX_FILINGS after moving to Supabase Pro.
+const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 250);
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
 
 export type RagChunk = {
@@ -212,9 +215,12 @@ async function ingestFilings(deadline: number, max: number, log: string[]): Prom
   }
   const queue = tickers.map((t) => latest.get(t)).filter((f): f is NonNullable<typeof f> => Boolean(f));
   const have = await known(queue.map((f) => f.accession_no));
+  const { count: indexed } = await supabaseAdmin.from('rag_documents').select('id', { count: 'exact', head: true }).eq('source', 'sec');
+  const room = Math.max(0, MAX_FILINGS - (indexed ?? 0));
+  if (!room) log.push(`10-K cap of ${MAX_FILINGS} reached (database size on the Free plan); raise RAG_MAX_FILINGS after upgrading.`);
   let done = 0;
   for (const f of queue) {
-    if (done >= max || Date.now() > deadline) break;
+    if (done >= Math.min(max, room) || Date.now() > deadline) break;
     if (have.has(f.accession_no)) continue;
     const res = await edge('rag-sec', { url: f.primary_doc_url }, 30_000).catch(() => null);
     if (!res?.ok) {
