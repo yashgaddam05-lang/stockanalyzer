@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/:route(agent-knowledge|watchlist-items|market-regime|smart-money|price-history|score-history|alert-events|stock-search|data-health|preferences|portfolio-import|portfolios|progress|leagues|assistant|watchlists|catalysts|positions|stock-add|leadership|watchlist|backtest|paper|billing|brokerage|filings|status|social|admin|alerts|stocks|voice|news)",
+      "source": "/api/:route(agent-knowledge|watchlist-items|market-regime|smart-money|price-history|score-history|alert-events|stock-search|data-health|preferences|portfolio-import|portfolios|progress|leagues|assistant|watchlists|catalysts|positions|stock-add|leadership|watchlist|backtest|paper|billing|brokerage|filings|status|social|admin|rag|alerts|stocks|voice|news)",
       "destination": "/api/router?__route=:route"
     },
     {
@@ -75,6 +75,10 @@
     {
       "path": "/api/cron?job=social&slot=evening",
       "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/cron?job=rag",
+      "schedule": "30 9 * * *"
     },
     {
       "path": "/api/cron?job=brokerage",

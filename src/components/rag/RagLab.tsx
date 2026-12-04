@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpenText, ExternalLink, Loader2, Search } from 'lucide-react';
+import { ApiError, askRag, getRagStats, ingestRag } from '@/lib/api';
+import type { RagAnswer, RagStats } from '@/lib/api';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+
+const EXAMPLES = [
+  'What does Apple say about its dependence on suppliers?',
+  'Which companies warn about AI regulation?',
+  'What are the biggest risks for NVIDIA?',
+  'How does Microsoft describe cloud competition?',
+];
+
+const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong.');
+const shortModel = (m: string | null) => (m ? m.replace(/^.*\//, '').replace(/:.*$/, '') : '--');
+
+/** Admin-only lab for the naive RAG: ask a question and see every step (embed, search, prompt, answer). */
+export function RagLab() {
+  const [stats, setStats] = useState<RagStats | null>(null);
+  const [question, setQuestion] = useState('');
+  const [k, setK] = useState(6);
+  const [result, setResult] = useState<RagAnswer | null>(null);
+  const [busy, setBusy] = useState<'ask' | 'ingest' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [log, setLog] = useState<string[]>([]);
+
+  const load = useCallback(() => {
+    getRagStats().then(setStats).catch((e) => setError(message(e)));
+  }, []);
+  useEffect(load, [load]);
+
+  const ask = async (q = question) => {
+    if (q.trim().length < 3) return;
+    setQuestion(q);
+    setBusy('ask');
+    setError(null);
+    try {
+      setResult(await askRag(q.trim(), k));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const ingest = async () => {
+    setBusy('ingest');
+    setError(null);
+    try {
+      const r = await ingestRag();
+      setStats(r.stats);
+      setLog(r.log.length ? r.log : ['Nothing new to index.']);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const top = result?.chunks[0]?.similarity ?? 1;
+
+  return (
+    <Card className="space-y-5 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <BookOpenText className="h-5 w-5" aria-hidden="true" /> RAG lab (naive)
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-neutral-600">
+            Questions answered only from indexed 10-K text (Risk Factors and MD&amp;A) and our research briefs. Naive means vector
+            search only: the question becomes 384 numbers, the closest chunks win, and Claude answers from them alone.
+          </p>
+        </div>
+        <Button variant="outline" onClick={ingest} disabled={busy !== null}>
+          {busy === 'ingest' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+          Index next 10-Ks
+        </Button>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        {[
+          ['10-Ks indexed', stats?.filings],
+          ['Research briefs', stats?.research],
+          ['Chunks', stats?.chunks],
+          ['Last indexed', stats?.latest ? new Date(stats.latest).toLocaleString() : stats ? 'Never' : undefined],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="rounded-md border p-3">
+            <dt className="text-neutral-500">{label}</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums">{value ?? '…'}</dd>
+          </div>
+        ))}
+      </dl>
+      {log.length > 0 && (
+        <ul className="max-h-32 overflow-y-auto rounded-md bg-neutral-50 p-3 font-mono text-xs text-neutral-700">
+          {log.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
+      )}
+
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void ask();
+        }}
+      >
+        <label htmlFor="rag-q" className="sr-only">
+          Question
+        </label>
+        <input
+          id="rag-q"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="Ask about a company's risks, strategy or results"
+          className="min-w-0 flex-1 rounded-md border px-3 py-2 text-base"
+          maxLength={500}
+        />
+        <label className="flex items-center gap-2 text-sm text-neutral-600">
+          Top
+          <select value={k} onChange={(e) => setK(Number(e.target.value))} className="rounded-md border px-2 py-2">
+            {[3, 6, 9, 12].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+          chunks
+        </label>
+        <Button type="submit" disabled={busy !== null || question.trim().length < 3}>
+          {busy === 'ask' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+          Ask
+        </Button>
+      </form>
+      <div className="flex flex-wrap gap-2">
+        {EXAMPLES.map((q) => (
+          <button key={q} type="button" onClick={() => void ask(q)} disabled={busy !== null} className="rounded-full border px-3 py-1 text-xs text-neutral-700 hover:bg-neutral-100">
+            {q}
+          </button>
+        ))}
+      </div>
+      {error && <p className="rounded-md bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+
+      {result && (
+        <ol className="space-y-4 text-sm">
+          <li>
+            <p className="font-semibold">1. Embed the question · {result.ms.embed} ms</p>
+            <p className="text-neutral-600">The question became a vector of 384 numbers with gte-small, the same model used on every chunk.</p>
+          </li>
+          <li>
+            <p className="font-semibold">
+              2. Find the {result.chunks.length} nearest chunks · {result.ms.search} ms
+            </p>
+            <p className="mb-2 text-neutral-600">Ranked by cosine similarity only. No ticker filter, no keyword match, no reranking.</p>
+            <ul className="space-y-2">
+              {result.chunks.map((c, i) => (
+                <li key={c.id} className="rounded-md border p-3">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">[{i + 1}]</span>
+                    <span className="font-medium">{c.title}</span>
+                    {c.section && <span className="text-neutral-500">{c.section}</span>}
+                    <span className="ml-auto flex items-center gap-2 tabular-nums text-neutral-600">
+                      <span className="inline-block h-1.5 w-20 overflow-hidden rounded bg-neutral-200">
+                        <span className="block h-full bg-[hsl(var(--ink))]" style={{ width: `${Math.max(5, (c.similarity / top) * 100)}%` }} />
+                      </span>
+                      {c.similarity.toFixed(3)}
+                    </span>
+                  </div>
+                  <p className="line-clamp-3 whitespace-pre-line text-neutral-700">{c.content.split('\n').slice(1).join('\n')}</p>
+                  {c.url && (
+                    <a href={c.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs underline">
+                      Open filing <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </li>
+          <li>
+            <details>
+              <summary className="cursor-pointer font-semibold">3. Paste them into the prompt ({result.prompt.length.toLocaleString()} characters)</summary>
+              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-3 text-xs">{result.prompt}</pre>
+            </details>
+          </li>
+          <li>
+            <p className="font-semibold">
+              4. Claude answers from the excerpts only · {(result.ms.answer / 1000).toFixed(1)} s · {shortModel(result.model)} ·{' '}
+              {result.usage.inputTokens ?? 0} in / {result.usage.outputTokens ?? 0} out · ${result.costUsd.toFixed(4)}
+            </p>
+            <div className="mt-2 whitespace-pre-line rounded-md border-l-4 border-[hsl(var(--ink))] bg-neutral-50 p-3 text-neutral-800">{result.answer}</div>
+          </li>
+        </ol>
+      )}
+    </Card>
+  );
+}

@@ -16,11 +16,12 @@ import { runPaperAlerts, runWeeklyDigest } from './_paper-notify.js';
 import { brokerageConfigured, syncStaleLinks } from './_brokerage.js';
 import { syncVapi } from './_vapi.js';
 import { runSocial } from './_social.js';
+import { runRagIngest } from './_rag.js';
 
-const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social'] as const;
+const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag'] as const;
 type CronJob = (typeof JOBS)[number];
 
-const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social'>, string> = {
+const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag'>, string> = {
   market: 'refresh-market',
   filings: 'refresh-filings',
   'smart-money': 'refresh-smart-money',
@@ -48,7 +49,7 @@ function anonKey(): string | undefined {
 
 type EdgeOutcome = { ok: boolean; result: unknown };
 
-async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social'>): Promise<EdgeOutcome> {
+async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag'>): Promise<EdgeOutcome> {
   const startedAt = new Date();
   const name = EDGE_FUNCTIONS[job];
   const controller = new AbortController();
@@ -139,6 +140,12 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       const slot = getQueryValue(request, 'slot') === 'evening' ? 'evening' : 'morning';
       const result = await runSocial(slot);
       response.status(200).json({ job, ok: true, result: { ran: result.ran, reason: result.reason, id: result.post?.id, status: result.post?.status } });
+      return;
+    }
+    if (job === 'rag') {
+      // Nightly naive-RAG indexing: new research briefs, then the next 10-Ks (Risk Factors + MD&A) not yet indexed.
+      const result = await runRagIngest({ deadlineMs: 250_000, maxFilings: 25 });
+      response.status(200).json({ job, ok: true, result: { research: result.research, filings: result.filings, log: result.log.slice(-30) } });
       return;
     }
     if (job === 'brokerage') {

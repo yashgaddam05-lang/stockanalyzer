@@ -685,6 +685,40 @@ export function socialAction(action: 'preview' | 'publish' | 'retry' | 'discard'
   return request('/api/social', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
 }
 
+export type RagStats = { documents: number; chunks: number; filings: number; research: number; latest: string | null };
+export type RagChunk = {
+  id: number;
+  doc_id: number;
+  ticker: string | null;
+  section: string | null;
+  content: string;
+  similarity: number;
+  title: string;
+  url: string | null;
+  published_at: string | null;
+};
+export type RagAnswer = {
+  answer: string;
+  chunks: RagChunk[];
+  prompt: string;
+  model: string | null;
+  usage: { inputTokens?: number; outputTokens?: number };
+  costUsd: number;
+  ms: { embed: number; search: number; answer: number };
+};
+
+export function getRagStats(): Promise<RagStats> {
+  return request<RagStats>('/api/rag');
+}
+
+export function askRag(question: string, k = 6): Promise<RagAnswer> {
+  return request<RagAnswer>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ask', question, k }) });
+}
+
+export function ingestRag(): Promise<{ research: number; filings: number; log: string[]; stats: RagStats }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ingest' }) });
+}
+
 export function getAdminStats(): Promise<AdminStats> {
   return request<AdminStats>('/api/admin');
 }

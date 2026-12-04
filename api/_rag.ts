@@ -1,0 +1,294 @@
+// Naive RAG over SEC 10-K text and the shared research briefs.
+//
+// Ingest (nightly cron + the Admin "Ingest" button):
+//   document -> plain text -> fixed-size chunks with a header line -> gte-small vectors (rag-embed Edge Function)
+//   -> rag_documents + rag_chunks in Supabase.
+// Ask (Admin "RAG lab"):
+//   question -> vector -> rag_match (top k by cosine similarity, nothing else) -> chunks pasted into the prompt -> Claude.
+// "Naive" on purpose: no keyword search, no ticker filter, no reranking. It is the baseline later versions must beat.
+
+import { supabaseAdmin, supabaseUrl } from './_supabase.js';
+import { completeChat, type Usage } from './_llm.js';
+import { costOf } from './_ai.js';
+
+const CHUNK_CHARS = 1400; // ~350 tokens; gte-small reads at most 512 tokens
+const OVERLAP_CHARS = 200; // carried into the next chunk so a sentence on the boundary survives in one piece
+const EMBED_BATCH = 4; // texts per rag-embed call (free-plan CPU limit)
+const EMBED_PARALLEL = 4;
+const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
+const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
+
+export type RagChunk = {
+  id: number;
+  doc_id: number;
+  ticker: string | null;
+  section: string | null;
+  content: string;
+  similarity: number;
+  title: string;
+  url: string | null;
+  published_at: string | null;
+};
+
+function anonKey(): string {
+  return process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? process.env.DATABASE_ANON_KEY ?? '';
+}
+
+async function edge(name: string, body: unknown, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(`${supabaseUrl}/functions/v1/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${anonKey()}` },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Text -> 384-number unit vectors. Batches of 4, four batches in flight, one retry per batch. */
+export async function embed(texts: string[]): Promise<number[][]> {
+  const batches: string[][] = [];
+  for (let i = 0; i < texts.length; i += EMBED_BATCH) batches.push(texts.slice(i, i + EMBED_BATCH));
+  const out: number[][][] = new Array(batches.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const i = next++;
+      for (let attempt = 0; ; attempt++) {
+        const res = await edge('rag-embed', { texts: batches[i] }, 30_000).catch(() => null);
+        const data = res?.ok ? ((await res.json()) as { embeddings?: number[][] }) : null;
+        if (data?.embeddings?.length === batches[i].length) {
+          out[i] = data.embeddings;
+          break;
+        }
+        if (attempt >= 1) throw new Error(`Embedding failed (HTTP ${res?.status ?? 'timeout'}).`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EMBED_PARALLEL, batches.length) }, worker));
+  return out.flat();
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', mdash: '—', ndash: '–', hellip: '…' };
+
+/** Filing HTML -> readable text, one block per line. Drops inline XBRL headers, scripts, styles and tables of numbers. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<ix:header[\s\S]*?<\/ix:header>/gi, ' ')
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<\/(p|div|tr|li|h[1-6]|table)>|<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#(x?)([0-9a-f]+);/gi, (_, hex: string, n: string) => String.fromCodePoint(parseInt(n, hex ? 16 : 10)))
+    .replace(/&([a-z]+);/gi, (m, name: string) => ENTITIES[name.toLowerCase()] ?? m)
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/ *\n[ \n]*/g, '\n')
+    .trim();
+}
+
+/**
+ * The text between a heading and the next one, e.g. "Item 1A" up to "Item 1B". A 10-K names each item twice (table of
+ * contents, then the real section), so take the longest span: the table-of-contents entry is a few characters long.
+ */
+export function extractSection(text: string, start: RegExp, end: RegExp): string {
+  let best = '';
+  const starts = [...text.matchAll(new RegExp(start.source, 'gi'))];
+  for (const m of starts) {
+    const from = m.index ?? 0;
+    const rest = text.slice(from + m[0].length);
+    const stop = rest.search(new RegExp(end.source, 'i'));
+    const span = text.slice(from, from + m[0].length + (stop < 0 ? Math.min(rest.length, SECTION_MAX_CHARS) : stop));
+    if (span.length > best.length) best = span;
+  }
+  return best.slice(0, SECTION_MAX_CHARS).trim();
+}
+
+const SECTIONS = [
+  { name: 'Item 1A Risk Factors', start: /\n\s*item\s*1a\.?\s*[-–—:]?\s*risk factors/, end: /\n\s*item\s*(1b|1c|2)\.?\s/ },
+  { name: "Item 7 Management's Discussion and Analysis", start: /\n\s*item\s*7\.?\s*[-–—:]?\s*management/, end: /\n\s*item\s*(7a|8)\.?\s/ },
+];
+
+/** Fixed-size chunks that break at a sentence or line end when one is close, with a small overlap. */
+export function chunkText(text: string): string[] {
+  const chunks: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    let end = Math.min(at + CHUNK_CHARS, text.length);
+    if (end < text.length) {
+      const window = text.slice(at + CHUNK_CHARS - 300, end);
+      const cut = Math.max(window.lastIndexOf('. '), window.lastIndexOf('\n'));
+      if (cut > 0) end = at + CHUNK_CHARS - 300 + cut + 1;
+    }
+    const piece = text.slice(at, end).trim();
+    if (piece.length > 80) chunks.push(piece);
+    if (end >= text.length) break;
+    const back = end - OVERLAP_CHARS;
+    const space = text.indexOf(' ', back);
+    at = Math.max(space > 0 && space < end ? space + 1 : back, at + 1); // start the overlap on a whole word
+  }
+  return chunks;
+}
+
+type Part = { section: string | null; text: string };
+
+async function store(doc: { source: string; ticker: string | null; form: string | null; title: string; url: string | null; published_at: string | null; source_key: string }, parts: Part[]): Promise<number> {
+  const rows: { section: string | null; content: string }[] = [];
+  for (const part of parts) {
+    const header = [doc.ticker, doc.form ? `${doc.form} filed ${doc.published_at}` : doc.title, part.section].filter(Boolean).join(' · ');
+    chunkText(part.text).forEach((c, i, all) => rows.push({ section: part.section, content: `${header} · part ${i + 1} of ${all.length}\n${c}` }));
+  }
+  if (!rows.length) throw new Error('No text found to index.');
+  const vectors = await embed(rows.map((r) => r.content));
+  const { data: saved, error } = await supabaseAdmin
+    .from('rag_documents')
+    .upsert({ ...doc, chunk_count: rows.length }, { onConflict: 'source_key' })
+    .select('id')
+    .single();
+  if (error) throw error;
+  const docId = (saved as { id: number }).id;
+  await supabaseAdmin.from('rag_chunks').delete().eq('doc_id', docId);
+  for (let i = 0; i < rows.length; i += 100) {
+    const batch = rows.slice(i, i + 100).map((r, j) => ({
+      doc_id: docId,
+      ticker: doc.ticker,
+      section: r.section,
+      ord: i + j,
+      content: r.content,
+      embedding: JSON.stringify(vectors[i + j]),
+    }));
+    const { error: insertError } = await supabaseAdmin.from('rag_chunks').insert(batch);
+    if (insertError) throw insertError;
+  }
+  return rows.length;
+}
+
+async function known(keys: string[]): Promise<Set<string>> {
+  if (!keys.length) return new Set();
+  const { data } = await supabaseAdmin.from('rag_documents').select('source_key').in('source_key', keys);
+  return new Set(((data ?? []) as { source_key: string }[]).map((r) => r.source_key));
+}
+
+/** Research briefs: already plain text, one document each. */
+async function ingestResearch(deadline: number, log: string[]): Promise<number> {
+  const { data } = await supabaseAdmin.from('market_research').select('id, ticker, slot, created_at, content').order('created_at', { ascending: false }).limit(200);
+  const rows = (data ?? []) as { id: number; ticker: string | null; slot: string; created_at: string; content: string | null }[];
+  const have = await known(rows.map((r) => `research:${r.id}`));
+  let done = 0;
+  for (const r of rows) {
+    if (Date.now() > deadline) break;
+    if (have.has(`research:${r.id}`) || !r.content?.trim()) continue;
+    const day = r.created_at.slice(0, 10);
+    const n = await store(
+      { source: 'research', ticker: r.ticker, form: null, title: `${r.ticker ?? 'Market'} research brief, ${day}`, url: null, published_at: day, source_key: `research:${r.id}` },
+      [{ section: 'Research brief', text: r.content }],
+    );
+    log.push(`research ${r.ticker ?? 'market'} ${day}: ${n} chunks`);
+    done++;
+  }
+  return done;
+}
+
+/** Latest 10-K per active stock, biggest companies first: Risk Factors and MD&A only. */
+async function ingestFilings(deadline: number, max: number, log: string[]): Promise<number> {
+  const { data: stocks } = await supabaseAdmin.from('stocks').select('ticker').eq('is_active', true).order('market_cap', { ascending: false, nullsFirst: false }).limit(600);
+  const tickers = ((stocks ?? []) as { ticker: string }[]).map((s) => s.ticker);
+  const { data: filings } = await supabaseAdmin
+    .from('sec_filings')
+    .select('ticker, accession_no, filed_at, primary_doc_url')
+    .eq('form', '10-K')
+    .in('ticker', tickers)
+    .order('filed_at', { ascending: false });
+  const latest = new Map<string, { ticker: string; accession_no: string; filed_at: string; primary_doc_url: string | null }>();
+  for (const f of (filings ?? []) as { ticker: string; accession_no: string; filed_at: string; primary_doc_url: string | null }[]) {
+    if (!latest.has(f.ticker) && f.primary_doc_url) latest.set(f.ticker, f);
+  }
+  const queue = tickers.map((t) => latest.get(t)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+  const have = await known(queue.map((f) => f.accession_no));
+  let done = 0;
+  for (const f of queue) {
+    if (done >= max || Date.now() > deadline) break;
+    if (have.has(f.accession_no)) continue;
+    const res = await edge('rag-sec', { url: f.primary_doc_url }, 30_000).catch(() => null);
+    if (!res?.ok) {
+      log.push(`${f.ticker} 10-K: download failed (HTTP ${res?.status ?? 'timeout'})`);
+      continue;
+    }
+    const text = '\n' + htmlToText(await res.text());
+    const parts = SECTIONS.map((s) => ({ section: s.name, text: extractSection(text, s.start, s.end) })).filter((p) => p.text.length > 500);
+    if (!parts.length) {
+      log.push(`${f.ticker} 10-K: sections not found, skipped`);
+      continue;
+    }
+    const n = await store(
+      { source: 'sec', ticker: f.ticker, form: '10-K', title: `${f.ticker} 10-K filed ${f.filed_at}`, url: f.primary_doc_url, published_at: f.filed_at, source_key: f.accession_no },
+      parts,
+    );
+    log.push(`${f.ticker} 10-K: ${n} chunks`);
+    done++;
+  }
+  return done;
+}
+
+export async function runRagIngest(opts: { deadlineMs: number; maxFilings: number }): Promise<{ research: number; filings: number; log: string[] }> {
+  const deadline = Date.now() + opts.deadlineMs;
+  const log: string[] = [];
+  const research = await ingestResearch(deadline, log);
+  const filings = await ingestFilings(deadline, opts.maxFilings, log);
+  return { research, filings, log };
+}
+
+export async function ragStats(): Promise<{ documents: number; chunks: number; filings: number; research: number; latest: string | null }> {
+  const count = async (table: string, source?: string) => {
+    let q = supabaseAdmin.from(table).select('id', { count: 'exact', head: true });
+    if (source) q = q.eq('source', source);
+    return (await q).count ?? 0;
+  };
+  const { data } = await supabaseAdmin.from('rag_documents').select('created_at').order('created_at', { ascending: false }).limit(1);
+  return {
+    documents: await count('rag_documents'),
+    chunks: await count('rag_chunks'),
+    filings: await count('rag_documents', 'sec'),
+    research: await count('rag_documents', 'research'),
+    latest: ((data ?? [])[0] as { created_at: string } | undefined)?.created_at ?? null,
+  };
+}
+
+const SYSTEM = `You answer questions about companies for 3x Hunter, an educational stock research app.
+Answer ONLY from the numbered excerpts provided. Cite each fact with its excerpt number like [2].
+If the excerpts do not contain the answer, say so plainly instead of guessing. Keep it under 200 words.
+This is research, not investment advice.`;
+
+/** The whole naive RAG loop: embed the question, take the k nearest chunks, paste them into the prompt, ask Claude. */
+export async function askRag(question: string, k = 6): Promise<{
+  answer: string;
+  chunks: RagChunk[];
+  prompt: string;
+  model: string | null;
+  usage: Usage;
+  costUsd: number;
+  ms: { embed: number; search: number; answer: number };
+}> {
+  const t0 = Date.now();
+  const [vector] = await embed([question]);
+  const t1 = Date.now();
+  const { data, error } = await supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: k });
+  if (error) throw error;
+  const chunks = (data ?? []) as RagChunk[];
+  const t2 = Date.now();
+  const context = chunks.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n');
+  const prompt = `<excerpts>\n${context || '(no excerpts found)'}\n</excerpts>\n\nQuestion: ${question}`;
+  let usage: Usage = {};
+  const answer = await completeChat({
+    tier: 'member',
+    models: ANSWER_MODELS,
+    system: [{ text: SYSTEM }],
+    messages: [{ role: 'user', content: prompt }],
+    maxTokens: 1200,
+    effort: 'low',
+    onUsage: (u) => (usage = u),
+  });
+  return { answer: answer.trim(), chunks, prompt, model: usage.model ?? null, usage, costUsd: costOf(usage), ms: { embed: t1 - t0, search: t2 - t1, answer: Date.now() - t2 } };
+}
