@@ -185,9 +185,14 @@ async function store(doc: { source: string; ticker: string | null; form: string 
 }
 
 async function known(keys: string[]): Promise<Set<string>> {
-  if (!keys.length) return new Set();
-  const { data } = await supabaseAdmin.from('rag_documents').select('source_key').in('source_key', keys);
-  return new Set(((data ?? []) as { source_key: string }[]).map((r) => r.source_key));
+  const have = new Set<string>();
+  // Batches keep the request URL short; one long `in (...)` list fails.
+  for (let i = 0; i < keys.length; i += 150) {
+    const { data, error } = await supabaseAdmin.from('rag_documents').select('source_key').in('source_key', keys.slice(i, i + 150));
+    if (error) throw error;
+    for (const r of (data ?? []) as { source_key: string }[]) have.add(r.source_key);
+  }
+  return have;
 }
 
 /** Research briefs: already plain text, one document each. */
@@ -230,14 +235,25 @@ async function ingestFilings(deadline: number, max: number, log: string[]): Prom
     .limit(600);
   const ranked = (stocks ?? []) as { ticker: string; three_x_score: number | null }[];
   const tickers = ranked.map((s) => s.ticker);
-  const { data: filings } = await supabaseAdmin
-    .from('sec_filings')
-    .select('ticker, form, accession_no, filed_at, primary_doc_url')
-    .in('form', ['10-K', '10-Q'])
-    .in('ticker', tickers)
-    .order('filed_at', { ascending: false });
+  // One query per form, each limited to recent filings: together they pass PostgREST's 1,000-row page limit, which
+  // silently cut off older 10-Ks. A 10-K is yearly (look back ~15 months), a 10-Q quarterly (~4 months).
+  const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const lists = await Promise.all(
+    ([['10-K', 460], ['10-Q', 120]] as const).map(async ([form, days]) => {
+      const { data, error } = await supabaseAdmin
+        .from('sec_filings')
+        .select('ticker, form, accession_no, filed_at, primary_doc_url')
+        .eq('form', form)
+        .gte('filed_at', since(days))
+        .in('ticker', tickers)
+        .order('filed_at', { ascending: false })
+        .limit(1000);
+      if (error) throw error;
+      return (data ?? []) as Filing[];
+    }),
+  );
   const latest = new Map<string, Filing>();
-  for (const f of (filings ?? []) as Filing[]) {
+  for (const f of lists.flat()) {
     const key = `${f.ticker}:${f.form}`;
     if (!latest.has(key) && f.primary_doc_url) latest.set(key, f);
   }
