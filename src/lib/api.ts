@@ -717,7 +717,36 @@ export type RagAnswer = {
   usage: { inputTokens?: number; outputTokens?: number };
   costUsd: number;
   ms: { embed: number; search: number; rerank: number; answer: number };
+  /** The question's 384 numbers and each kept chunk's, with cosine similarity to the question. */
+  vectors: { question: number[]; chunks: { id: number; similarity: number; values: number[] }[] };
 };
+export type RagChunkDetail = {
+  chunk: { id: number; ord: number; section: string | null; content: string; chars: number };
+  document: { id: number; title: string; form: string | null; ticker: string | null; url: string | null; published_at: string | null; chunk_count: number; sections: { section: string | null; chunks: number }[] };
+  previous: { id: number; content: string } | null;
+  next: { id: number; content: string } | null;
+  overlap: { withPrevious: string; withNext: string };
+  vector: number[];
+  stats: { dims: number; min: number; max: number; mean: number; norm: number };
+  neighbors: { id: number; ticker: string | null; title: string; section: string | null; similarity: number; preview: string }[];
+};
+export type RagKey = { id: number; label: string; key_hint: string; created_at: string; last_used_at: string | null; revoked_at: string | null };
+
+export function inspectRagChunk(id: number): Promise<RagChunkDetail> {
+  return request<RagChunkDetail>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'inspect', id }) });
+}
+
+export function createRagKey(label: string): Promise<{ key: string; label: string }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'create_key', label }) });
+}
+
+export function listRagKeys(): Promise<{ keys: RagKey[] }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'list_keys' }) });
+}
+
+export function revokeRagKey(id: number): Promise<{ revoked: boolean }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'revoke_key', id }) });
+}
 
 export function getRagStats(): Promise<RagStats> {
   return request<RagStats>('/api/rag');

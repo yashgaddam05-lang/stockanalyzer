@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "3xhunter-rag": {
+      "command": "node",
+      "args": ["mcp/3xhunter-rag.mjs"],
+      "env": { "THREEX_RAG_KEY": "${THREEX_RAG_KEY}" }
+    }
+  }
+}

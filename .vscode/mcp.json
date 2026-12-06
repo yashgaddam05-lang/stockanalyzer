@@ -1,0 +1,18 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "threex-rag-key",
+      "description": "3x Hunter RAG key (Admin > RAG lab > VS Code access)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "3xhunter-rag": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/mcp/3xhunter-rag.mjs"],
+      "env": { "THREEX_RAG_KEY": "${input:threex-rag-key}" }
+    }
+  }
+}

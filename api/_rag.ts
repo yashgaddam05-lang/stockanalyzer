@@ -18,7 +18,8 @@ const EMBED_PARALLEL = 3;
 const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
 // ~5 KB per chunk and ~110 chunks per 10-K: 250 filings keep the database near 400 MB, under the Free plan's 500 MB.
 // Raise RAG_MAX_FILINGS after moving to Supabase Pro.
-const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 250);
+const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 200); // 10-Ks + 10-Qs; ~0.9 MB each keeps the Free plan under 500 MB
+const TENQ_MIN_SCORE = 50; // stocks scoring at least this also get their latest 10-Q (fresher risks and results)
 const RERANK_CANDIDATES = 20; // hybrid hands the reranker this many (rag_hybrid's maximum)
 const RERANK_SNIPPET = 700; // characters of each candidate the reranker reads
 const RERANK_MODELS = ['anthropic/claude-haiku-5.5'];
@@ -122,10 +123,12 @@ export function extractSection(text: string, start: RegExp, end: RegExp): string
   return best.slice(0, SECTION_MAX_CHARS).trim();
 }
 
-const SECTIONS = [
-  { name: 'Item 1A Risk Factors', start: /\n\s*item\s*1a\.?\s*[-–—:]?\s*risk factors/, end: /\n\s*item\s*(1b|1c|2)\.?\s/ },
-  { name: "Item 7 Management's Discussion and Analysis", start: /\n\s*item\s*7\.?\s*[-–—:]?\s*management/, end: /\n\s*item\s*(7a|8)\.?\s/ },
-];
+const RISK = { name: 'Item 1A Risk Factors', start: /\n\s*item\s*1a\.?\s*[-–—:]?\s*risk factors/, end: /\n\s*item\s*(1b|1c|2)\.?\s/ };
+const SECTIONS: Record<'10-K' | '10-Q', { name: string; start: RegExp; end: RegExp }[]> = {
+  '10-K': [RISK, { name: "Item 7 Management's Discussion and Analysis", start: /\n\s*item\s*7\.?\s*[-–—:]?\s*management/, end: /\n\s*item\s*(7a|8)\.?\s/ }],
+  // A 10-Q puts MD&A in Part I Item 2 and any updated risk factors in Part II Item 1A.
+  '10-Q': [{ name: "Item 2 Management's Discussion and Analysis", start: /\n\s*item\s*2\.?\s*[-–—:]?\s*management/, end: /\n\s*item\s*(3|4)\.?\s/ }, RISK],
+};
 
 /** Fixed-size chunks that break at a sentence or line end when one is close, with a small overlap. */
 export function chunkText(text: string): string[] {
@@ -211,49 +214,68 @@ async function ingestResearch(deadline: number, log: string[]): Promise<number> 
   return done;
 }
 
-/** Latest 10-K per active stock, biggest companies first: Risk Factors and MD&A only. */
+type Filing = { ticker: string; form: '10-K' | '10-Q'; accession_no: string; filed_at: string; primary_doc_url: string | null };
+
+/**
+ * Latest 10-K per active stock, highest 3x score first (the stocks the app exists to research), plus the latest 10-Q for
+ * stocks scoring TENQ_MIN_SCORE or more. Risk Factors and MD&A only. Unscored stocks follow, biggest first.
+ */
 async function ingestFilings(deadline: number, max: number, log: string[]): Promise<number> {
-  const { data: stocks } = await supabaseAdmin.from('stocks').select('ticker').eq('is_active', true).order('market_cap', { ascending: false, nullsFirst: false }).limit(600);
-  const tickers = ((stocks ?? []) as { ticker: string }[]).map((s) => s.ticker);
+  const { data: stocks } = await supabaseAdmin
+    .from('stocks')
+    .select('ticker, three_x_score')
+    .eq('is_active', true)
+    .order('three_x_score', { ascending: false, nullsFirst: false })
+    .order('market_cap', { ascending: false, nullsFirst: false })
+    .limit(600);
+  const ranked = (stocks ?? []) as { ticker: string; three_x_score: number | null }[];
+  const tickers = ranked.map((s) => s.ticker);
   const { data: filings } = await supabaseAdmin
     .from('sec_filings')
-    .select('ticker, accession_no, filed_at, primary_doc_url')
-    .eq('form', '10-K')
+    .select('ticker, form, accession_no, filed_at, primary_doc_url')
+    .in('form', ['10-K', '10-Q'])
     .in('ticker', tickers)
     .order('filed_at', { ascending: false });
-  const latest = new Map<string, { ticker: string; accession_no: string; filed_at: string; primary_doc_url: string | null }>();
-  for (const f of (filings ?? []) as { ticker: string; accession_no: string; filed_at: string; primary_doc_url: string | null }[]) {
-    if (!latest.has(f.ticker) && f.primary_doc_url) latest.set(f.ticker, f);
+  const latest = new Map<string, Filing>();
+  for (const f of (filings ?? []) as Filing[]) {
+    const key = `${f.ticker}:${f.form}`;
+    if (!latest.has(key) && f.primary_doc_url) latest.set(key, f);
   }
-  const queue = tickers.map((t) => latest.get(t)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+  const queue: Filing[] = [];
+  for (const s of ranked) {
+    const k = latest.get(`${s.ticker}:10-K`);
+    if (k) queue.push(k);
+    const q = latest.get(`${s.ticker}:10-Q`);
+    if (q && (s.three_x_score ?? 0) >= TENQ_MIN_SCORE) queue.push(q);
+  }
   const have = await known(queue.map((f) => f.accession_no));
   const { count: indexed } = await supabaseAdmin.from('rag_documents').select('id', { count: 'exact', head: true }).eq('source', 'sec');
   const room = Math.max(0, MAX_FILINGS - (indexed ?? 0));
-  if (!room) log.push(`10-K cap of ${MAX_FILINGS} reached (database size on the Free plan); raise RAG_MAX_FILINGS after upgrading.`);
+  if (!room) log.push(`Filing cap of ${MAX_FILINGS} reached (database size on the Free plan); raise RAG_MAX_FILINGS after upgrading.`);
   let done = 0;
   for (const f of queue) {
     if (done >= Math.min(max, room) || Date.now() > deadline) break;
     if (have.has(f.accession_no)) continue;
     const res = await edge('rag-sec', { url: f.primary_doc_url }, 30_000).catch(() => null);
     if (!res?.ok) {
-      log.push(`${f.ticker} 10-K: download failed (HTTP ${res?.status ?? 'timeout'})`);
+      log.push(`${f.ticker} ${f.form}: download failed (HTTP ${res?.status ?? 'timeout'})`);
       continue;
     }
     const text = '\n' + htmlToText(await res.text());
-    const parts = SECTIONS.map((s) => ({ section: s.name, text: extractSection(text, s.start, s.end) })).filter((p) => p.text.length > 500);
+    const parts = SECTIONS[f.form].map((s) => ({ section: s.name, text: extractSection(text, s.start, s.end) })).filter((p) => p.text.length > 500);
     if (!parts.length) {
-      log.push(`${f.ticker} 10-K: sections not found, skipped`);
+      log.push(`${f.ticker} ${f.form}: sections not found, skipped`);
       continue;
     }
     try {
       const n = await store(
-        { source: 'sec', ticker: f.ticker, form: '10-K', title: `${f.ticker} 10-K filed ${f.filed_at}`, url: f.primary_doc_url, published_at: f.filed_at, source_key: f.accession_no },
+        { source: 'sec', ticker: f.ticker, form: f.form, title: `${f.ticker} ${f.form} filed ${f.filed_at}`, url: f.primary_doc_url, published_at: f.filed_at, source_key: f.accession_no },
         parts,
       );
-      log.push(`${f.ticker} 10-K: ${n} chunks`);
+      log.push(`${f.ticker} ${f.form}: ${n} chunks`);
       done++;
     } catch (error) {
-      log.push(`${f.ticker} 10-K: failed (${(error as Error).message})`);
+      log.push(`${f.ticker} ${f.form}: failed (${(error as Error).message})`);
     }
   }
   return done;
@@ -400,7 +422,34 @@ export function pickSpread<T extends { doc_id: number; ticker: string | null; re
  * rerank: hybrid, but take 20 candidates (up to 4 per filing), have a model score each one's relevance 0-10, and keep the
  *         best k. On a tied score a company not yet picked goes first; at most 2 per filing when no single company is named.
  */
-export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): Promise<{
+/** pgvector comes back from PostgREST as the text "[0.01,-0.2,...]". */
+function parseVector(v: unknown): number[] {
+  if (Array.isArray(v)) return v.map(Number);
+  return typeof v === 'string' ? (JSON.parse(v) as number[]) : [];
+}
+const round4 = (xs: number[]) => xs.map((x) => Math.round(x * 10_000) / 10_000);
+/** Vectors are unit length (gte-small, normalized), so cosine similarity is just the dot product. */
+export function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) dot += a[i] * b[i];
+  return dot;
+}
+
+export type RagVectors = { question: number[]; chunks: { id: number; similarity: number; values: number[] }[] };
+
+async function chunkVectors(ids: number[]): Promise<Map<number, number[]>> {
+  if (!ids.length) return new Map();
+  const { data, error } = await supabaseAdmin.from('rag_chunks').select('id, embedding').in('id', ids);
+  if (error) throw error;
+  return new Map(((data ?? []) as { id: number; embedding: unknown }[]).map((r) => [r.id, parseVector(r.embedding)]));
+}
+
+/**
+ * opts.answer false: stop after retrieval (and rerank) and skip the answer call. Used by the VS Code tool, where the
+ *   editor's own model reads the excerpts.
+ * opts.tickers: search only these companies instead of the ones detected in the question (hybrid and rerank).
+ */
+export async function askRag(question: string, k = 6, mode: RagMode = 'naive', opts: { answer?: boolean; tickers?: string[] } = {}): Promise<{
   answer: string;
   mode: RagMode;
   tickers: string[];
@@ -415,10 +464,12 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
   usage: Usage;
   costUsd: number;
   ms: { embed: number; search: number; rerank: number; answer: number };
+  /** The question's 384 numbers and each kept chunk's, with their cosine similarity to the question. */
+  vectors: RagVectors;
 }> {
   const hybridLike = mode !== 'naive';
   const t0 = Date.now();
-  const [[vector], tickers] = await Promise.all([embed([question]), hybridLike ? detectTickers(question) : Promise.resolve([] as string[])]);
+  const [[vector], tickers] = await Promise.all([embed([question]), hybridLike && !opts.tickers?.length ? detectTickers(question) : Promise.resolve((opts.tickers ?? []).map((t) => t.toUpperCase()))]);
   const t1 = Date.now();
   const keywords = hybridLike ? keywordText(question) : null;
   const oneCompany = tickers.length === 1;
@@ -459,10 +510,18 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
   }
   const t3 = Date.now();
 
+  const stored = await chunkVectors(chunks.map((c) => c.id));
+  const vectors: RagVectors = {
+    question: round4(vector),
+    chunks: chunks.map((c) => {
+      const values = stored.get(c.id) ?? [];
+      return { id: c.id, similarity: Math.round(cosine(vector, values) * 10_000) / 10_000, values: round4(values) };
+    }),
+  };
   const context = chunks.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n');
   const prompt = `<excerpts>\n${context || '(no excerpts found)'}\n</excerpts>\n\nQuestion: ${question}`;
   let answerUsage: Usage = {};
-  const answer = await completeChat({
+  const answer = opts.answer === false ? '' : await completeChat({
     tier: 'member',
     models: ANSWER_MODELS,
     system: [{ text: SYSTEM }],
@@ -486,5 +545,112 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive'): 
     usage: total,
     costUsd: costOf(total),
     ms: { embed: t1 - t0, search: t2 - t1, rerank: t3 - t2, answer: Date.now() - t3 },
+    vectors,
   };
+}
+
+/**
+ * Everything about one stored chunk: its text, the chunks before and after it (to show the overlap), its 384 numbers,
+ * where it sits in its document, and the 5 chunks anywhere in the index whose vectors are closest to it.
+ */
+export async function inspectChunk(id: number): Promise<{
+  chunk: { id: number; ord: number; section: string | null; content: string; chars: number };
+  document: { id: number; title: string; form: string | null; ticker: string | null; url: string | null; published_at: string | null; chunk_count: number; sections: { section: string | null; chunks: number }[] };
+  previous: { id: number; content: string } | null;
+  next: { id: number; content: string } | null;
+  overlap: { withPrevious: string; withNext: string };
+  vector: number[];
+  stats: { dims: number; min: number; max: number; mean: number; norm: number };
+  neighbors: { id: number; ticker: string | null; title: string; section: string | null; similarity: number; preview: string }[];
+}> {
+  const { data: row, error } = await supabaseAdmin.from('rag_chunks').select('id, doc_id, ord, section, content, embedding').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!row) throw new Error('No chunk with that id.');
+  const c = row as { id: number; doc_id: number; ord: number; section: string | null; content: string; embedding: unknown };
+  const vector = parseVector(c.embedding);
+  const [{ data: doc }, { data: siblings }, { data: near }] = await Promise.all([
+    supabaseAdmin.from('rag_documents').select('id, title, form, ticker, url, published_at, chunk_count').eq('id', c.doc_id).single(),
+    supabaseAdmin.from('rag_chunks').select('id, ord, section, content').eq('doc_id', c.doc_id).in('ord', [c.ord - 1, c.ord + 1]),
+    supabaseAdmin.rpc('rag_match', { query_embedding: JSON.stringify(vector), match_count: 6 }),
+  ]);
+  const { data: sectionRows } = await supabaseAdmin.from('rag_chunks').select('section').eq('doc_id', c.doc_id);
+  const sectionCounts = new Map<string | null, number>();
+  for (const r of (sectionRows ?? []) as { section: string | null }[]) sectionCounts.set(r.section, (sectionCounts.get(r.section) ?? 0) + 1);
+  const sib = (siblings ?? []) as { id: number; ord: number; section: string | null; content: string }[];
+  const body = (text: string) => text.split('\n').slice(1).join('\n');
+  const prev = sib.find((s) => s.ord === c.ord - 1 && s.section === c.section) ?? null;
+  const next = sib.find((s) => s.ord === c.ord + 1 && s.section === c.section) ?? null;
+  // The overlap is the longest tail of one chunk that starts the other (chunks share ~200 characters).
+  const shared = (tail: string, head: string) => {
+    for (let n = Math.min(tail.length, head.length, 400); n >= 20; n--) if (head.startsWith(tail.slice(-n))) return tail.slice(-n);
+    return '';
+  };
+  const mine = body(c.content);
+  const n = vector.length || 1;
+  const mean = vector.reduce((a, b) => a + b, 0) / n;
+  const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
+  return {
+    chunk: { id: c.id, ord: c.ord, section: c.section, content: c.content, chars: c.content.length },
+    document: { ...(doc as { id: number; title: string; form: string | null; ticker: string | null; url: string | null; published_at: string | null; chunk_count: number }), sections: [...sectionCounts].map(([section, chunks]) => ({ section, chunks })) },
+    previous: prev && { id: prev.id, content: prev.content },
+    next: next && { id: next.id, content: next.content },
+    overlap: { withPrevious: prev ? shared(body(prev.content), mine) : '', withNext: next ? shared(mine, body(next.content)) : '' },
+    vector: round4(vector),
+    stats: { dims: vector.length, min: r4(Math.min(...vector)), max: r4(Math.max(...vector)), mean: r4(mean), norm: r4(Math.sqrt(cosine(vector, vector))) },
+    neighbors: ((near ?? []) as RagChunk[])
+      .filter((x) => x.id !== c.id)
+      .slice(0, 5)
+      .map((x) => ({ id: x.id, ticker: x.ticker, title: x.title, section: x.section, similarity: Math.round(x.similarity * 10_000) / 10_000, preview: body(x.content).slice(0, 160) })),
+  };
+}
+
+export type StockSignal = {
+  ticker: string;
+  company: string;
+  sector: string | null;
+  three_x_score: number | null;
+  market_cap_b: number | null;
+  cash_runway_months: number | null;
+  indexed: string[];
+  filings: { tenK: number; tenQ: number; eightK180d: number; offerings365d: number; activist13d: number; insiderForm4_90d: number };
+  upcoming_catalysts: number;
+  rag_value: number;
+  why: string[];
+};
+
+/**
+ * What the filings can tell us about each stock, from filing metadata alone (no text needed): how often it files
+ * material events, whether it is raising money (dilution), whether activists hold 13Ds, insider Form 4 activity, plus
+ * what the RAG has indexed. rag_value ranks where reading the text pays off most for a 3x thesis.
+ */
+export async function filingSignals(opts: { ticker?: string; limit?: number } = {}): Promise<StockSignal[]> {
+  const { data, error } = await supabaseAdmin.rpc('rag_filing_signals', { p_ticker: opts.ticker?.toUpperCase() ?? null, p_limit: Math.min(Math.max(opts.limit ?? 25, 1), 100) });
+  if (error) throw error;
+  return ((data ?? []) as Record<string, unknown>[]).map((row) => {
+    const f = { tenK: Number(row.ten_k), tenQ: Number(row.ten_q), eightK180d: Number(row.eight_k_180d), offerings365d: Number(row.offerings_365d), activist13d: Number(row.activist_13d), insiderForm4_90d: Number(row.form4_90d) };
+    const score = Number(row.three_x_score ?? 0);
+    const runway = row.cash_runway_months == null ? null : Number(row.cash_runway_months);
+    const why: string[] = [];
+    if (score >= 55) why.push(`3x score ${score}`);
+    if (f.offerings365d) why.push(`${f.offerings365d} offering filing${f.offerings365d > 1 ? 's' : ''} in a year: read for dilution terms`);
+    if (runway != null && runway > 0 && runway < 36) why.push(`${runway} months of cash: read the going-concern and financing language`);
+    if (f.eightK180d >= 6) why.push(`${f.eightK180d} material-event 8-Ks in 6 months`);
+    if (f.activist13d) why.push(`${f.activist13d} activist 13D filing${f.activist13d > 1 ? 's' : ''}`);
+    if (Number(row.upcoming_catalysts)) why.push(`${row.upcoming_catalysts} upcoming catalyst${Number(row.upcoming_catalysts) > 1 ? 's' : ''}`);
+    // Weighting: the thesis first, then the text-heavy risks only filings explain.
+    const ragValue = Math.round(score * 0.6 + Math.min(f.offerings365d, 5) * 4 + (runway != null && runway > 0 && runway < 36 ? 10 : 0) + Math.min(f.eightK180d, 12) + Math.min(f.activist13d, 3) * 3 + Math.min(Number(row.upcoming_catalysts), 3) * 2);
+    return {
+      ticker: String(row.ticker),
+      company: String(row.company_name ?? ''),
+      sector: (row.sector as string | null) ?? null,
+      three_x_score: row.three_x_score == null ? null : score,
+      market_cap_b: row.market_cap_b == null ? null : Number(row.market_cap_b),
+      cash_runway_months: runway,
+      indexed: (row.indexed as string[] | null) ?? [],
+      filings: f,
+      upcoming_catalysts: Number(row.upcoming_catalysts),
+      rag_value: ragValue,
+      why,
+    };
+  }).sort((a, b) => b.rag_value - a.rag_value).slice(0, Math.min(Math.max(opts.limit ?? 25, 1), 100));
 }

@@ -4,6 +4,9 @@ import { ApiError, askRag, getRagStats, ingestRag } from '@/lib/api';
 import type { RagAnswer, RagMode, RagStats } from '@/lib/api';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { ChunkInspector } from './ChunkInspector';
+import { VectorStrip, vectorScale } from './VectorStrip';
+import { VsCodeAccess } from './VsCodeAccess';
 
 const EXAMPLES = [
   'What does Apple say about its dependence on suppliers?',
@@ -25,6 +28,7 @@ export function RagLab() {
   const [busy, setBusy] = useState<'ask' | 'ingest' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [log, setLog] = useState<string[]>([]);
+  const [inspectId, setInspectId] = useState<number | null>(null);
 
   const load = useCallback(() => {
     getRagStats().then(setStats).catch((e) => setError(message(e)));
@@ -37,6 +41,7 @@ export function RagLab() {
     setBusy('ask');
     setError(null);
     try {
+      setInspectId(null);
       setResult(await askRag(q.trim(), k, mode));
     } catch (e) {
       setError(message(e));
@@ -71,21 +76,21 @@ export function RagLab() {
             <BookOpenText className="h-5 w-5" aria-hidden="true" /> RAG lab
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-neutral-600">
-            Questions answered only from indexed 10-K text (Risk Factors and MD&amp;A) and our research briefs. Naive: vector search
-            only. Hybrid: filter to the companies named, run vector and keyword search, and merge the two rankings. Ask the same
+            Questions answered only from indexed SEC filings (10-K and 10-Q Risk Factors and MD&amp;A) and our research briefs. Filings
+            are indexed highest 3x score first. Naive: vector search only. Hybrid: filter to the companies named, run vector and keyword search, and merge the two rankings. Ask the same
             question in each mode to compare. Rerank: hybrid finds 20 candidates, then Claude scores each 0-10 for how directly it
             answers the question, and the best 6 go to the answer.
           </p>
         </div>
         <Button variant="outline" onClick={ingest} disabled={busy !== null}>
           {busy === 'ingest' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-          Index next 10-Ks
+          Index next filings
         </Button>
       </div>
 
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         {[
-          ['10-Ks indexed', stats?.filings],
+          ['Filings indexed', stats?.filings],
           ['Research briefs', stats?.research],
           ['Chunks', stats?.chunks],
           ['Last indexed', stats?.latest ? new Date(stats.latest).toLocaleString() : stats ? 'Never' : undefined],
@@ -96,6 +101,7 @@ export function RagLab() {
           </div>
         ))}
       </dl>
+      <VsCodeAccess />
       {log.length > 0 && (
         <ul className="max-h-32 overflow-y-auto rounded-md bg-neutral-50 p-3 font-mono text-xs text-neutral-700">
           {log.map((l, i) => (
@@ -177,6 +183,15 @@ export function RagLab() {
                 </>
               )}
             </p>
+            {result.vectors?.question.length > 0 && (
+              <div className="mt-2">
+                <VectorStrip values={result.vectors.question} label="Question embedding" height={24} scale={vectorScale(result.vectors.question, ...result.vectors.chunks.map((c) => c.values))} />
+                <p className="mt-1 text-xs text-neutral-500">
+                  The question’s {result.vectors.question.length} numbers, one bar each (pink above zero, blue below). Every chunk below has its own strip on the same
+                  scale; cosine similarity multiplies the two strips bar by bar and adds it up, so strips with the same pattern score near 1.
+                </p>
+              </div>
+            )}
           </li>
           <li>
             <p className="font-semibold">
@@ -219,14 +234,35 @@ export function RagLab() {
                     )}
                   </div>
                   <p className="line-clamp-3 whitespace-pre-line text-neutral-700">{c.content.split('\n').slice(1).join('\n')}</p>
-                  {c.url && (
-                    <a href={c.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs underline">
-                      Open filing <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
+                  {(() => {
+                    const v = result.vectors?.chunks.find((x) => x.id === c.id);
+                    return v?.values.length ? (
+                      <div className="mt-2 flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <VectorStrip values={v.values} label={`Embedding of chunk ${c.id}`} height={12} scale={vectorScale(result.vectors.question, ...result.vectors.chunks.map((x) => x.values))} />
+                        </div>
+                        <span className="shrink-0 text-xs tabular-nums text-neutral-600">cosine {v.similarity.toFixed(3)}</span>
+                      </div>
+                    ) : null;
+                  })()}
+                  <div className="mt-1 flex gap-3 text-xs">
+                    <button type="button" className="underline" onClick={() => setInspectId(c.id)}>
+                      Inspect chunk {c.id}
+                    </button>
+                    {c.url && (
+                      <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
+                        Open filing <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
+            {inspectId !== null && (
+              <div className="mt-3">
+                <ChunkInspector id={inspectId} onClose={() => setInspectId(null)} />
+              </div>
+            )}
           </li>
           {result.mode === 'rerank' && result.considered.length > 0 && (
             <li>

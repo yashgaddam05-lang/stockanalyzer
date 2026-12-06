@@ -1,25 +1,63 @@
-import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, type ApiRequest, type ApiResponse } from '../_supabase.js';
-import { askRag, ragStats, runRagIngest } from '../_rag.js';
+import { createHash, randomBytes } from 'node:crypto';
+import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, supabaseAdmin, type ApiRequest, type ApiResponse } from '../_supabase.js';
+import { askRag, filingSignals, inspectChunk, ragStats, runRagIngest, type RagMode } from '../_rag.js';
 
-// GET  /api/rag                                 -> admins: what is indexed (documents, chunks, latest)
-// POST /api/rag { action: 'ask', question, k, mode } -> admins: run the RAG loop (mode naive | hybrid | rerank) and return every step
-// POST /api/rag { action: 'ingest' }            -> admins: index the next few 10-Ks and any new research briefs
-export default async function handler(request: ApiRequest, response: ApiResponse): Promise<void> {
-  if (request.method !== 'GET' && request.method !== 'POST') {
-    sendMethodNotAllowed(response, ['GET', 'POST']);
-    return;
+// GET  /api/rag                                         -> what is indexed (documents, chunks, latest)
+// POST /api/rag { action: 'ask', question, k, mode }    -> run the RAG loop (mode naive | hybrid | rerank) and return every step
+// POST /api/rag { action: 'search', question, k, mode, tickers } -> retrieval only: excerpts, scores and vectors, no answer
+// POST /api/rag { action: 'inspect', id }               -> one chunk: text, overlap with its neighbours, 384 numbers, nearest chunks
+// POST /api/rag { action: 'signals', ticker?, limit? }  -> filing signals per stock and where reading the text pays off
+// Admins only (signed in):
+// POST /api/rag { action: 'ingest' }                    -> index the next filings and any new research briefs
+// POST /api/rag { action: 'create_key', label }         -> new key for the VS Code MCP server; returned once, only its hash is kept
+// POST /api/rag { action: 'list_keys' } / { action: 'revoke_key', id }
+// Callers outside the browser send `X-RAG-Key: 3xr_...` instead of a session; a key can read, never ingest or manage keys.
+
+const hash = (key: string) => createHash('sha256').update(key).digest('hex');
+
+function headerValue(request: ApiRequest, name: string): string | null {
+  for (const [key, value] of Object.entries(request.headers ?? {})) {
+    if (key.toLowerCase() === name) return (Array.isArray(value) ? value[0] : value) ?? null;
+  }
+  return null;
+}
+
+/** 'key' for a valid API key, 'admin' for a signed-in admin, or an error already sent. */
+async function authorize(request: ApiRequest, response: ApiResponse): Promise<{ via: 'key' | 'admin'; userId: string } | null> {
+  const key = headerValue(request, 'x-rag-key');
+  if (key) {
+    const { data } = await supabaseAdmin.from('rag_api_keys').select('id, user_id').eq('key_hash', hash(key.trim())).is('revoked_at', null).maybeSingle();
+    if (!data) {
+      response.status(401).json({ error: 'That RAG key is not valid or was revoked. Create a new one in Admin, RAG lab.' });
+      return null;
+    }
+    const row = data as { id: number; user_id: string };
+    await supabaseAdmin.from('rag_api_keys').update({ last_used_at: new Date().toISOString() }).eq('id', row.id);
+    return { via: 'key', userId: row.user_id };
   }
   const auth = await resolveAuth(request);
   if (auth.kind !== 'user') {
     sendUnauthorized(response, auth.kind === 'invalid' ? 'Your session expired. Sign in again.' : undefined);
-    return;
+    return null;
   }
   // Same admin gate as /api/admin: the RPC raises for anyone not in app_admins.
   const { error: notAdmin } = await auth.db.rpc('admin_ai_stats');
   if (notAdmin) {
     response.status(403).json({ error: 'Admins only.' });
+    return null;
+  }
+  return { via: 'admin', userId: auth.userId };
+}
+
+const modeOf = (m: unknown): RagMode => (m === 'hybrid' || m === 'rerank' ? m : m === 'naive' ? 'naive' : 'hybrid');
+
+export default async function handler(request: ApiRequest, response: ApiResponse): Promise<void> {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    sendMethodNotAllowed(response, ['GET', 'POST']);
     return;
   }
+  const who = await authorize(request, response);
+  if (!who) return;
 
   try {
     if (request.method === 'GET') {
@@ -27,19 +65,65 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       return;
     }
     const body = readJsonBody(request) ?? {};
-    if (body.action === 'ask') {
+    const action = body.action;
+    if (action === 'ask' || action === 'search') {
       const question = typeof body.question === 'string' ? body.question.trim().slice(0, 500) : '';
       if (question.length < 3) {
         response.status(400).json({ error: 'Ask a question.' });
         return;
       }
       const k = Math.min(Math.max(Number(body.k) || 6, 1), 12);
-      response.status(200).json(await askRag(question, k, body.mode === 'hybrid' || body.mode === 'rerank' ? body.mode : 'naive'));
+      const tickers = Array.isArray(body.tickers) ? body.tickers.filter((t): t is string => typeof t === 'string').slice(0, 10) : undefined;
+      const mode = action === 'ask' && body.mode === undefined ? 'naive' : modeOf(body.mode);
+      response.status(200).json(await askRag(question, k, mode, { answer: action === 'ask', tickers }));
       return;
     }
-    if (body.action === 'ingest') {
+    if (action === 'inspect') {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id < 1) {
+        response.status(400).json({ error: 'Give a chunk id.' });
+        return;
+      }
+      response.status(200).json(await inspectChunk(id));
+      return;
+    }
+    if (action === 'signals') {
+      const ticker = typeof body.ticker === 'string' && body.ticker.trim() ? body.ticker.trim().slice(0, 10) : undefined;
+      response.status(200).json({ stocks: await filingSignals({ ticker, limit: Number(body.limit) || 25 }) });
+      return;
+    }
+
+    if (who.via !== 'admin') {
+      response.status(403).json({ error: 'A RAG key can search and read. Sign in as an admin for that.' });
+      return;
+    }
+    if (action === 'ingest') {
       const result = await runRagIngest({ deadlineMs: 240_000, maxFilings: 8 });
       response.status(200).json({ ...result, stats: await ragStats() });
+      return;
+    }
+    if (action === 'create_key') {
+      const key = `3xr_${randomBytes(24).toString('base64url')}`;
+      const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : 'VS Code';
+      const { error } = await supabaseAdmin.from('rag_api_keys').insert({ user_id: who.userId, label, key_hash: hash(key), key_hint: key.slice(-4) });
+      if (error) throw error;
+      response.status(200).json({ key, label });
+      return;
+    }
+    if (action === 'list_keys') {
+      const { data, error } = await supabaseAdmin
+        .from('rag_api_keys')
+        .select('id, label, key_hint, created_at, last_used_at, revoked_at')
+        .eq('user_id', who.userId)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      response.status(200).json({ keys: data ?? [] });
+      return;
+    }
+    if (action === 'revoke_key') {
+      const { error } = await supabaseAdmin.from('rag_api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', Number(body.id)).eq('user_id', who.userId);
+      if (error) throw error;
+      response.status(200).json({ revoked: true });
       return;
     }
     response.status(400).json({ error: 'Unknown action.' });
