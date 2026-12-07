@@ -756,6 +756,38 @@ export function askRag(question: string, k = 6, mode: RagMode = 'hybrid'): Promi
   return request<RagAnswer>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ask', question, k, mode }) });
 }
 
+export type RagAwsSide = {
+  engine?: 'supabase' | 'aws';
+  mode?: string;
+  answer?: string;
+  chunks?: { id: number | null; doc_id: number | null; ticker: string | null; section: string | null; title: string; url: string | null; score: number | null; preview?: string }[];
+  citations?: { text: string; chunkIds: (number | null)[] }[];
+  model?: string | null;
+  costUsd?: number;
+  ms?: number | { total: number };
+  error?: string;
+};
+export type RagCompare = {
+  question: string;
+  supabase: RagAwsSide;
+  aws: RagAwsSide;
+  overlap: { sharedChunks: number[]; chunkJaccard: number; sharedDocs: number; docJaccard: number };
+};
+export type RagAwsStatus = { configured: boolean; kbId: string | null; latestJob: { status?: string; startedAt?: string; updatedAt?: string; statistics?: Record<string, number> } | null };
+
+/** Same question through Supabase (hybrid/rerank) and the Bedrock Knowledge Base on AWS, side by side. */
+export function compareRagAws(question: string, mode: RagMode = 'rerank', awsMode: 'retrieve' | 'generate' = 'retrieve', k = 6): Promise<RagCompare> {
+  return request<RagCompare>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'compare', question, k, mode, aws_mode: awsMode }) });
+}
+
+export function getRagAwsStatus(): Promise<RagAwsStatus> {
+  return request<RagAwsStatus>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'aws_status' }) });
+}
+
+export function syncRagAws(): Promise<{ exportedDocs: number; exportedChunks: number; deletedDocs: number; remainingDocs: number; ingestionJobId: string | null; log: string[] }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'sync_aws' }) });
+}
+
 export function ingestRag(): Promise<{ research: number; filings: number; log: string[]; stats: RagStats }> {
   return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ingest' }) });
 }

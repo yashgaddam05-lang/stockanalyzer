@@ -17,11 +17,12 @@ import { brokerageConfigured, syncStaleLinks } from './_brokerage.js';
 import { syncVapi } from './_vapi.js';
 import { runSocial } from './_social.js';
 import { runRagIngest } from './_rag.js';
+import { ragAwsConfigured, syncRagToAws } from './_rag-aws.js';
 
-const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag'] as const;
+const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag', 'rag-aws'] as const;
 type CronJob = (typeof JOBS)[number];
 
-const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag'>, string> = {
+const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws'>, string> = {
   market: 'refresh-market',
   filings: 'refresh-filings',
   'smart-money': 'refresh-smart-money',
@@ -49,7 +50,7 @@ function anonKey(): string | undefined {
 
 type EdgeOutcome = { ok: boolean; result: unknown };
 
-async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag'>): Promise<EdgeOutcome> {
+async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws'>): Promise<EdgeOutcome> {
   const startedAt = new Date();
   const name = EDGE_FUNCTIONS[job];
   const controller = new AbortController();
@@ -142,10 +143,20 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       response.status(200).json({ job, ok: true, result: { ran: result.ran, reason: result.reason, id: result.post?.id, status: result.post?.status } });
       return;
     }
+    if (job === 'rag-aws') {
+      // On demand (no schedule): only the Supabase -> S3 -> Bedrock KB sync; the nightly 'rag' job also runs it.
+      const result = await syncRagToAws({ deadlineMs: 270_000 });
+      response.status(200).json({ job, ok: true, result });
+      return;
+    }
     if (job === 'rag') {
       // Nightly naive-RAG indexing: new research briefs, then the next 10-Ks (Risk Factors + MD&A) not yet indexed.
-      const result = await runRagIngest({ deadlineMs: 250_000, maxFilings: 25 });
-      response.status(200).json({ job, ok: true, result: { research: result.research, filings: result.filings, log: result.log.slice(-30) } });
+      const result = await runRagIngest({ deadlineMs: 200_000, maxFilings: 25 });
+      // Then mirror whatever is new into the Bedrock Knowledge Base (S3 export + ingestion job). Never fails the job.
+      const aws = ragAwsConfigured()
+        ? await syncRagToAws({ deadlineMs: 60_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }))
+        : { skipped: 'not configured' };
+      response.status(200).json({ job, ok: true, result: { research: result.research, filings: result.filings, log: result.log.slice(-30), aws } });
       return;
     }
     if (job === 'brokerage') {

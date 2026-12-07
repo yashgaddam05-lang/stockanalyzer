@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  3x Hunter RAG on AWS - the same corpus as the Supabase pgvector RAG (10-K/10-Q Risk Factors + MD&A, research briefs),
+  as a Bedrock Knowledge Base: S3 corpus bucket -> Titan Text Embeddings V2 (1024-dim) -> S3 Vectors index.
+  No OpenSearch Serverless (no hourly minimum): S3 Vectors bills only for storage, writes and queries.
+  Deploy: scripts/aws/rag-deploy.sh. Sync: POST /api/rag {action:'sync_aws'} or the nightly rag cron.
+
+Parameters:
+  SiteRoleName: { Type: String, Default: 3xhunter-bedrock, Description: IAM role the live site (Vercel) assumes }
+  EmbeddingModel: { Type: String, Default: amazon.titan-embed-text-v2:0 }
+  Dimensions: { Type: Number, Default: 1024 }
+
+Resources:
+  CorpusBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub 3xhunter-rag-corpus-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      Tags: [{ Key: app, Value: 3xhunter }]
+
+  VectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    Properties:
+      VectorBucketName: !Sub 3xhunter-rag-vectors-${AWS::AccountId}
+
+  VectorIndex:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketName: !Sub 3xhunter-rag-vectors-${AWS::AccountId}
+      IndexName: rag-chunks
+      DataType: float32
+      Dimension: !Ref Dimensions
+      DistanceMetric: cosine
+      # Bedrock stores the chunk text and its own bookkeeping here; non-filterable keeps them out of the 2 KB filter budget.
+      MetadataConfiguration:
+        NonFilterableMetadataKeys: [AMAZON_BEDROCK_TEXT, AMAZON_BEDROCK_METADATA, url, title]
+    DependsOn: VectorBucket
+
+  KbRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: 3xhunter-rag-kb
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: bedrock.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId }
+              ArnLike: { 'aws:SourceArn': !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*' }
+      Policies:
+        - PolicyName: rag-kb
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModel}
+              - Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource: [!GetAtt CorpusBucket.Arn, !Sub '${CorpusBucket.Arn}/*']
+              - Effect: Allow
+                Action: [s3vectors:PutVectors, s3vectors:GetVectors, s3vectors:DeleteVectors, s3vectors:QueryVectors, s3vectors:GetIndex, s3vectors:ListVectors]
+                Resource: !GetAtt VectorIndex.IndexArn
+
+  KnowledgeBase:
+    Type: AWS::Bedrock::KnowledgeBase
+    Properties:
+      Name: 3xhunter-rag
+      Description: SEC 10-K/10-Q Risk Factors + MD&A and 3x Hunter research briefs (mirror of Supabase rag_chunks)
+      RoleArn: !GetAtt KbRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: VECTOR
+        VectorKnowledgeBaseConfiguration:
+          EmbeddingModelArn: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModel}
+          EmbeddingModelConfiguration:
+            BedrockEmbeddingModelConfiguration: { Dimensions: !Ref Dimensions, EmbeddingDataType: FLOAT32 }
+      StorageConfiguration:
+        Type: S3_VECTORS
+        S3VectorsConfiguration:
+          VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+          IndexArn: !GetAtt VectorIndex.IndexArn
+
+  DataSource:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      KnowledgeBaseId: !Ref KnowledgeBase
+      Name: rag-corpus
+      Description: One object per Supabase rag_chunks row (chunks/<id>.txt + .metadata.json), so both pipelines rank the same units
+      DataDeletionPolicy: DELETE
+      DataSourceConfiguration:
+        Type: S3
+        S3Configuration:
+          BucketArn: !GetAtt CorpusBucket.Arn
+          InclusionPrefixes: [chunks/]
+      VectorIngestionConfiguration:
+        # The export is already chunked (same ~1,800-char chunks as Supabase); re-chunking would break the comparison.
+        ChunkingConfiguration: { ChunkingStrategy: NONE }
+
+  # What the live site (Vercel OIDC role) may do: query the KB, answer with it, push the corpus and start syncs.
+  SiteRolePolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref SiteRoleName
+      PolicyName: 3xhunter-rag-aws
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [bedrock:Retrieve, bedrock:RetrieveAndGenerate, bedrock:StartIngestionJob, bedrock:GetIngestionJob, bedrock:ListIngestionJobs, bedrock:GetKnowledgeBase]
+            Resource: !GetAtt KnowledgeBase.KnowledgeBaseArn
+          - Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:GetInferenceProfile]
+            Resource:
+              - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModel}
+              - arn:aws:bedrock:*::foundation-model/anthropic.*
+              - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*anthropic.*
+          - Effect: Allow
+            Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
+            Resource: !Sub '${CorpusBucket.Arn}/*'
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt CorpusBucket.Arn
+
+Outputs:
+  KnowledgeBaseId: { Value: !Ref KnowledgeBase }
+  DataSourceId: { Value: !GetAtt DataSource.DataSourceId }
+  CorpusBucket: { Value: !Ref CorpusBucket }
+  VectorIndexArn: { Value: !GetAtt VectorIndex.IndexArn }

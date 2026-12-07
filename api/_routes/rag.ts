@@ -1,13 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, supabaseAdmin, type ApiRequest, type ApiResponse } from '../_supabase.js';
 import { askRag, filingSignals, inspectChunk, ragStats, runRagIngest, type RagMode } from '../_rag.js';
+import { askAws, awsRagStatus, compareRag, syncRagToAws, type AwsMode } from '../_rag-aws.js';
 
 // GET  /api/rag                                         -> what is indexed (documents, chunks, latest)
 // POST /api/rag { action: 'ask', question, k, mode }    -> run the RAG loop (mode naive | hybrid | rerank) and return every step
 // POST /api/rag { action: 'search', question, k, mode, tickers } -> retrieval only: excerpts, scores and vectors, no answer
 // POST /api/rag { action: 'inspect', id }               -> one chunk: text, overlap with its neighbours, 384 numbers, nearest chunks
 // POST /api/rag { action: 'signals', ticker?, limit? }  -> filing signals per stock and where reading the text pays off
+// POST /api/rag { action: 'ask_aws', question, k, aws_mode, tickers } -> same corpus through the Bedrock Knowledge Base
+//      (aws_mode retrieve = Bedrock Retrieve + the same answer prompt; generate = Bedrock RetrieveAndGenerate with citations)
+// POST /api/rag { action: 'compare', question, k, mode, aws_mode, tickers } -> Supabase (mode, default rerank) vs AWS side by side
+// POST /api/rag { action: 'aws_status' }                -> the Bedrock KB's latest ingestion job
 // Admins only (signed in):
+// POST /api/rag { action: 'sync_aws' }                  -> export new Supabase chunks to S3 and start a Bedrock ingestion job
 // POST /api/rag { action: 'ingest' }                    -> index the next filings and any new research briefs
 // POST /api/rag { action: 'create_key', label }         -> new key for the VS Code MCP server; returned once, only its hash is kept
 // POST /api/rag { action: 'list_keys' } / { action: 'revoke_key', id }
@@ -78,6 +84,24 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       response.status(200).json(await askRag(question, k, mode, { answer: action === 'ask', tickers }));
       return;
     }
+    if (action === 'ask_aws' || action === 'compare') {
+      const question = typeof body.question === 'string' ? body.question.trim().slice(0, 500) : '';
+      if (question.length < 3) {
+        response.status(400).json({ error: 'Ask a question.' });
+        return;
+      }
+      const k = Math.min(Math.max(Number(body.k) || 6, 1), 12);
+      const tickers = Array.isArray(body.tickers) ? body.tickers.filter((t): t is string => typeof t === 'string').slice(0, 10) : undefined;
+      const awsMode: AwsMode = body.aws_mode === 'generate' ? 'generate' : 'retrieve';
+      response
+        .status(200)
+        .json(action === 'ask_aws' ? await askAws(question, { k, mode: awsMode, tickers }) : await compareRag(question, k, body.mode === undefined ? 'rerank' : modeOf(body.mode), awsMode, tickers));
+      return;
+    }
+    if (action === 'aws_status') {
+      response.status(200).json(await awsRagStatus());
+      return;
+    }
     if (action === 'inspect') {
       const id = Number(body.id);
       if (!Number.isInteger(id) || id < 1) {
@@ -100,6 +124,10 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     if (action === 'ingest') {
       const result = await runRagIngest({ deadlineMs: 240_000, maxFilings: 8 });
       response.status(200).json({ ...result, stats: await ragStats() });
+      return;
+    }
+    if (action === 'sync_aws') {
+      response.status(200).json(await syncRagToAws({ deadlineMs: 240_000 }));
       return;
     }
     if (action === 'create_key') {
