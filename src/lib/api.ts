@@ -791,6 +791,42 @@ export function syncRagAws(): Promise<{ exportedDocs: number; exportedChunks: nu
   return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'sync_aws' }) });
 }
 
+// ---------- Hierarchical RAG (stock profiles -> sections -> chunks) ----------
+
+export type RagRisk = 'conservative' | 'balanced' | 'aggressive';
+export type RagTreeStatus = { stocks: number; sections: number; chunks: number; indexedStocks: number; stale: string[]; builtAt: string | null };
+export type RagTreeScores = { growth: number; balance_sheet: number; dilution_risk: number; catalysts: number; execution_risk: number };
+export type RagFitStock = {
+  ticker: string; company: string; sector: string | null; style: string; profile: string;
+  strengths: string[]; risks: string[]; catalysts: string[]; scores: RagTreeScores;
+  similarity: number; semantic: number; quality: number; three_x: number | null; rag_value: number | null;
+  sector_penalty: number; fit: number; held: boolean; shortlisted: boolean; rank: number;
+};
+export type RagFitSection = { ticker: string; doc_id: number; title: string; section: string | null; summary: string; chunks: number; similarity: number; chosen: boolean };
+export type RagFitChunk = { n: number; id: number; ticker: string; doc_id: number; title: string; section: string | null; url: string | null; similarity: number; text: string };
+export type RagFitPick = { ticker: string; role: 'core' | 'growth' | 'speculative'; weight_pct: number; why: string; risk: string; cites: number[] };
+export type RagPortfolioFit = {
+  goal: string; risk: RagRisk; held: { ticker: string; sector: string | null }[];
+  stocks: RagFitStock[]; sections: RagFitSection[]; chunks: RagFitChunk[];
+  picks: RagFitPick[]; passed: { ticker: string; reason: string }[]; note: string; judged: boolean;
+  model: string | null; costUsd: number;
+  ms: { embed: number; level1: number; level2: number; level3: number; judge: number };
+  tree: { stocks: number; sections: number; chunks: number };
+};
+
+export function getRagTreeStatus(): Promise<RagTreeStatus> {
+  return request<RagTreeStatus>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'tree_status' }) });
+}
+
+export function buildRagTree(): Promise<{ built: string[]; failed: string[]; remaining: number; costUsd: number; log: string[]; status: RagTreeStatus }> {
+  return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'build_tree' }) });
+}
+
+/** Hierarchical RAG: rank stock profiles for the goal, drill into their best sections and chunks, Claude sizes the picks. */
+export function ragPortfolioFit(goal: string, risk: RagRisk = 'balanced', picks = 5, portfolioId: string | null = null): Promise<RagPortfolioFit> {
+  return request<RagPortfolioFit>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'portfolio_fit', goal, risk, picks, portfolio_id: portfolioId }) });
+}
+
 export function ingestRag(): Promise<{ research: number; filings: number; log: string[]; stats: RagStats }> {
   return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'ingest' }) });
 }

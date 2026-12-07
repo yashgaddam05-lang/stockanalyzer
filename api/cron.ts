@@ -18,11 +18,12 @@ import { syncVapi } from './_vapi.js';
 import { runSocial } from './_social.js';
 import { runRagIngest } from './_rag.js';
 import { ragAwsConfigured, syncRagToAws } from './_rag-aws.js';
+import { buildTree } from './_rag-tree.js';
 
-const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag', 'rag-aws'] as const;
+const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag', 'rag-aws', 'rag-tree'] as const;
 type CronJob = (typeof JOBS)[number];
 
-const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws'>, string> = {
+const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree'>, string> = {
   market: 'refresh-market',
   filings: 'refresh-filings',
   'smart-money': 'refresh-smart-money',
@@ -50,7 +51,7 @@ function anonKey(): string | undefined {
 
 type EdgeOutcome = { ok: boolean; result: unknown };
 
-async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws'>): Promise<EdgeOutcome> {
+async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree'>): Promise<EdgeOutcome> {
   const startedAt = new Date();
   const name = EDGE_FUNCTIONS[job];
   const controller = new AbortController();
@@ -141,6 +142,12 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       const slot = getQueryValue(request, 'slot') === 'evening' ? 'evening' : 'morning';
       const result = await runSocial(slot);
       response.status(200).json({ job, ok: true, result: { ran: result.ran, reason: result.reason, id: result.post?.id, status: result.post?.status } });
+      return;
+    }
+    if (job === 'rag-tree') {
+      // Nightly, after 'rag': rewrite the stock profiles + section summaries of stocks that got a new filing.
+      const result = await buildTree({ deadlineMs: 270_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
+      response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), result });
       return;
     }
     if (job === 'rag-aws') {

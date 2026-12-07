@@ -448,7 +448,7 @@ export function pickSpread<T extends { doc_id: number; ticker: string | null; re
  *         best k. On a tied score a company not yet picked goes first; at most 2 per filing when no single company is named.
  */
 /** pgvector comes back from PostgREST as the text "[0.01,-0.2,...]". */
-function parseVector(v: unknown): number[] {
+export function parseVector(v: unknown): number[] {
   if (Array.isArray(v)) return v.map(Number);
   return typeof v === 'string' ? (JSON.parse(v) as number[]) : [];
 }

@@ -8,6 +8,7 @@ import { ChunkInspector } from './ChunkInspector';
 import { VectorStrip, vectorScale } from './VectorStrip';
 import { VsCodeAccess } from './VsCodeAccess';
 import { AwsCompare } from './AwsCompare';
+import { TreePicks } from './TreePicks';
 
 const EXAMPLES = [
   'What does Apple say about its dependence on suppliers?',
@@ -103,6 +104,7 @@ export function RagLab() {
         ))}
       </dl>
       <VsCodeAccess />
+      <TreePicks />
       <AwsCompare />
       {log.length > 0 && (
         <ul className="max-h-32 overflow-y-auto rounded-md bg-neutral-50 p-3 font-mono text-xs text-neutral-700">

@@ -81,6 +81,10 @@
       "schedule": "30 9 * * *"
     },
     {
+      "path": "/api/cron?job=rag-tree",
+      "schedule": "45 9 * * *"
+    },
+    {
       "path": "/api/cron?job=brokerage",
       "schedule": "45 21 * * *"
     }

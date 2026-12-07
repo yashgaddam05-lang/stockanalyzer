@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, supabaseAdmin, type ApiRequest, type ApiResponse } from '../_supabase.js';
 import { askRag, filingSignals, inspectChunk, ragStats, runRagIngest, type RagMode } from '../_rag.js';
 import { askAws, awsRagStatus, compareRag, syncRagToAws, type AwsMode } from '../_rag-aws.js';
+import { buildTree, portfolioFit, treeStatus, type Risk } from '../_rag-tree.js';
 
 // GET  /api/rag                                         -> what is indexed (documents, chunks, latest)
 // POST /api/rag { action: 'ask', question, k, mode }    -> run the RAG loop (mode naive | hybrid | rerank) and return every step
@@ -12,8 +13,12 @@ import { askAws, awsRagStatus, compareRag, syncRagToAws, type AwsMode } from '..
 //      (aws_mode retrieve = Bedrock Retrieve + the same answer prompt; generate = Bedrock RetrieveAndGenerate with citations)
 // POST /api/rag { action: 'compare', question, k, mode, aws_mode, tickers } -> Supabase (mode, default rerank) vs AWS side by side
 // POST /api/rag { action: 'aws_status' }                -> the Bedrock KB's latest ingestion job
+// POST /api/rag { action: 'tree_status' }               -> hierarchical index: stock profiles, section summaries, stale stocks
+// POST /api/rag { action: 'portfolio_fit', goal, risk, picks, portfolio_id?, judge? } -> hierarchical RAG: stock profiles ->
+//      sections -> chunks -> Claude picks and sizes positions, citing the chunks
 // Admins only (signed in):
 // POST /api/rag { action: 'sync_aws' }                  -> export new Supabase chunks to S3 and start a Bedrock ingestion job
+// POST /api/rag { action: 'build_tree', tickers? }      -> write stock profiles + section summaries for stale stocks
 // POST /api/rag { action: 'ingest' }                    -> index the next filings and any new research briefs
 // POST /api/rag { action: 'create_key', label }         -> new key for the VS Code MCP server; returned once, only its hash is kept
 // POST /api/rag { action: 'list_keys' } / { action: 'revoke_key', id }
@@ -92,10 +97,26 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       }
       const k = Math.min(Math.max(Number(body.k) || 6, 1), 12);
       const tickers = Array.isArray(body.tickers) ? body.tickers.filter((t): t is string => typeof t === 'string').slice(0, 10) : undefined;
-      const awsMode: AwsMode = body.aws_mode === 'generate' ? 'generate' : 'retrieve';
+      const awsMode: AwsMode = body.aws_mode === 'generate' || body.aws_mode === 'vectors' ? body.aws_mode : 'retrieve';
       response
         .status(200)
         .json(action === 'ask_aws' ? await askAws(question, { k, mode: awsMode, tickers }) : await compareRag(question, k, body.mode === undefined ? 'rerank' : modeOf(body.mode), awsMode, tickers));
+      return;
+    }
+    if (action === 'tree_status') {
+      response.status(200).json(await treeStatus());
+      return;
+    }
+    if (action === 'portfolio_fit') {
+      const goal = typeof body.goal === 'string' ? body.goal.trim().slice(0, 400) : '';
+      if (goal.length < 3) {
+        response.status(400).json({ error: 'Describe the goal, e.g. "long-term growth with a few small bets".' });
+        return;
+      }
+      const risk: Risk = body.risk === 'conservative' || body.risk === 'aggressive' ? body.risk : 'balanced';
+      const picks = Math.min(Math.max(Number(body.picks) || 5, 1), 10);
+      const portfolioId = typeof body.portfolio_id === 'string' && body.portfolio_id ? body.portfolio_id : null;
+      response.status(200).json(await portfolioFit({ goal, risk, picks, portfolioId, userId: who.userId, judge: body.judge !== false }));
       return;
     }
     if (action === 'aws_status') {
@@ -124,6 +145,12 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     if (action === 'ingest') {
       const result = await runRagIngest({ deadlineMs: 240_000, maxFilings: 8 });
       response.status(200).json({ ...result, stats: await ragStats() });
+      return;
+    }
+    if (action === 'build_tree') {
+      const tickers = Array.isArray(body.tickers) ? body.tickers.filter((t): t is string => typeof t === 'string').slice(0, 50) : undefined;
+      const result = await buildTree({ deadlineMs: 240_000, tickers });
+      response.status(200).json({ ...result, status: await treeStatus() });
       return;
     }
     if (action === 'sync_aws') {
