@@ -339,7 +339,13 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
       ]);
       researchHits = hits;
       filings = filingsBlock(found);
-      for (const [i, c] of found.entries()) if (c.url && !sources.has(c.url)) sources.set(c.url, `F${i + 1} · ${c.ticker ?? ''} ${c.title}${c.section ? `, ${c.section}` : ''} (SEC filing)`.trim());
+      // One source line per filing, listing every excerpt taken from it: "F1, F3 · AAPL 10-K filed ... (SEC filing)".
+      const byUrl = new Map<string, { refs: string[]; c: RagChunk }>();
+      found.forEach((c, i) => c.url && (byUrl.get(c.url)?.refs.push(`F${i + 1}`) ?? byUrl.set(c.url, { refs: [`F${i + 1}`], c })));
+      for (const [url, { refs, c }] of byUrl) {
+        const name = c.ticker && !c.title.startsWith(c.ticker) ? `${c.ticker} ${c.title}` : c.title;
+        if (!sources.has(url)) sources.set(url, `${refs.join(', ')} · ${name} (SEC filing)`);
+      }
       research = briefsBlock(briefs);
       for (const b of briefs) for (const src of b.sources) if (!sources.has(src.url) && sources.size < 20) sources.set(src.url, src.title);
       // A Researched answer about no particular stock (themes, ideas) still needs live results of its own.
