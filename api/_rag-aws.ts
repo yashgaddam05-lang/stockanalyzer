@@ -11,6 +11,7 @@
 //   RAG_AWS_ROLE_ARN        role Vercel assumes (falls back to BEDROCK_ROLE_ARN, then AGENTS_ROLE_ARN)
 //   RAG_AWS_REGION          default BEDROCK_REGION or us-east-1
 //   RAG_AWS_GEN_MODEL       model for RetrieveAndGenerate (an inference-profile id or ARN); default us.anthropic.claude-haiku-5-5
+import { randomUUID } from 'node:crypto';
 import { Sha256 } from '@aws-crypto/sha256-js';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { awsCredentialsProvider } from '@vercel/functions/oidc';
@@ -444,7 +445,7 @@ export async function syncRagToAws(opts: { deadlineMs?: number; maxDocs?: number
         'agent',
         'PUT',
         `/knowledgebases/${kbId()}/datasources/${dsId()}/ingestionjobs/`,
-        { clientToken: `sync-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
+        { clientToken: randomUUID() }, // 33-256 chars
       );
       ingestionJobId = job.ingestionJob?.ingestionJobId ?? null;
       log.push(`ingestion job ${ingestionJobId} started`);
