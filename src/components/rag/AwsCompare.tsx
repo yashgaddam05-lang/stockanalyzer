@@ -6,6 +6,29 @@ import { Button } from '@/components/ui/button';
 
 const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong.');
 const msOf = (ms: RagAwsSide['ms']) => (typeof ms === 'number' ? ms : ms?.total ?? 0);
+const shortModel = (m: string | null | undefined) => (m ? m.replace(/^.*\//, '') : 'no model');
+
+/** "$0.00042" for tiny answers, "free model" when a :free fallback answered (it really costs nothing). */
+function costLabel(cost: number | undefined, model: string | null | undefined): string {
+  const c = cost ?? 0;
+  if (c === 0) return model?.endsWith(':free') ? 'free model' : '$0';
+  return c < 0.01 ? `$${c.toPrecision(2)}` : `$${c.toFixed(3)}`;
+}
+
+/** The answers are markdown-light: **bold** spans and line breaks. Rendered as text, never as HTML. */
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="space-y-2 text-sm leading-relaxed">
+      {text.split(/\n+/).map((line, i) => (
+        <p key={i}>
+          {line.split(/(\*\*[^*]+\*\*)/g).map((part, j) =>
+            part.startsWith('**') && part.endsWith('**') && part.length > 4 ? <b key={j}>{part.slice(2, -2)}</b> : <span key={j}>{part}</span>,
+          )}
+        </p>
+      ))}
+    </div>
+  );
+}
 
 function Side({ title, side, shared }: { title: string; side: RagAwsSide; shared: Set<number> }) {
   if (side.error) return <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"><b>{title}:</b> {side.error}</div>;
@@ -14,10 +37,10 @@ function Side({ title, side, shared }: { title: string; side: RagAwsSide; shared
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="font-semibold">{title}</h4>
         <span className="text-xs text-neutral-500 tabular-nums">
-          {side.mode} · {(msOf(side.ms) / 1000).toFixed(1)}s · ${(side.costUsd ?? 0).toFixed(4)}
+          {side.mode} · {shortModel(side.model)} · {(msOf(side.ms) / 1000).toFixed(1)}s · {costLabel(side.costUsd, side.model)}
         </span>
       </div>
-      <p className="whitespace-pre-wrap text-sm leading-relaxed">{side.answer || '(no answer)'}</p>
+      {side.answer ? <Answer text={side.answer} /> : <p className="text-sm text-neutral-500">(no answer)</p>}
       <ol className="space-y-1 text-xs">
         {(side.chunks ?? []).map((c, i) => (
           <li key={`${c.id}-${i}`} className={`rounded px-2 py-1 ${c.id !== null && shared.has(c.id) ? 'bg-emerald-50' : 'bg-neutral-50'}`}>
