@@ -20,6 +20,7 @@ const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
 // Raise RAG_MAX_FILINGS after moving to Supabase Pro.
 const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 200); // 10-Ks + 10-Qs; ~0.9 MB each keeps the Free plan under 500 MB
 const TENQ_MIN_SCORE = 50; // stocks scoring at least this also get their latest 10-Q (fresher risks and results)
+const TENQ_MIN_VALUE = 60; // ...as do stocks whose RAG value is at least this (fast-moving dilution and event stories)
 const RERANK_CANDIDATES = 20; // hybrid hands the reranker this many (rag_hybrid's maximum)
 const RERANK_SNIPPET = 700; // characters of each candidate the reranker reads
 const RERANK_MODELS = ['anthropic/claude-haiku-5.5'];
@@ -222,8 +223,8 @@ async function ingestResearch(deadline: number, log: string[]): Promise<number> 
 type Filing = { ticker: string; form: '10-K' | '10-Q'; accession_no: string; filed_at: string; primary_doc_url: string | null };
 
 /**
- * Latest 10-K per active stock, highest 3x score first (the stocks the app exists to research), plus the latest 10-Q for
- * stocks scoring TENQ_MIN_SCORE or more. Risk Factors and MD&A only. Unscored stocks follow, biggest first.
+ * Latest 10-K per active stock, highest RAG value first (see filingSignals), then by 3x score, plus the latest 10-Q for
+ * stocks scoring TENQ_MIN_SCORE or with RAG value TENQ_MIN_VALUE or more. Risk Factors and MD&A only.
  */
 async function ingestFilings(deadline: number, max: number, log: string[]): Promise<number> {
   const { data: stocks } = await supabaseAdmin
@@ -233,7 +234,15 @@ async function ingestFilings(deadline: number, max: number, log: string[]): Prom
     .order('three_x_score', { ascending: false, nullsFirst: false })
     .order('market_cap', { ascending: false, nullsFirst: false })
     .limit(600);
-  const ranked = (stocks ?? []) as { ticker: string; three_x_score: number | null }[];
+  const byScore = (stocks ?? []) as { ticker: string; three_x_score: number | null }[];
+  // Order by RAG value (dilution, short runway, 8-K pace, activists, catalysts on top of the 3x score): the stocks
+  // whose filing text says the most go first. Everything else follows in 3x-score order.
+  const signals = await filingSignals({ limit: 100 }).catch((e) => {
+    log.push(`Signals unavailable, indexing by 3x score: ${e instanceof Error ? e.message : String(e)}`);
+    return [] as StockSignal[];
+  });
+  const value = new Map(signals.map((s) => [s.ticker, s.rag_value]));
+  const ranked = [...byScore].sort((a, b) => (value.get(b.ticker) ?? -1) - (value.get(a.ticker) ?? -1));
   const tickers = ranked.map((s) => s.ticker);
   // One query per form, each limited to recent filings: together they pass PostgREST's 1,000-row page limit, which
   // silently cut off older 10-Ks. A 10-K is yearly (look back ~15 months), a 10-Q quarterly (~4 months).
@@ -262,7 +271,7 @@ async function ingestFilings(deadline: number, max: number, log: string[]): Prom
     const k = latest.get(`${s.ticker}:10-K`);
     if (k) queue.push(k);
     const q = latest.get(`${s.ticker}:10-Q`);
-    if (q && (s.three_x_score ?? 0) >= TENQ_MIN_SCORE) queue.push(q);
+    if (q && ((s.three_x_score ?? 0) >= TENQ_MIN_SCORE || (value.get(s.ticker) ?? 0) >= TENQ_MIN_VALUE)) queue.push(q);
   }
   const have = await known(queue.map((f) => f.accession_no));
   const { count: indexed } = await supabaseAdmin.from('rag_documents').select('id', { count: 'exact', head: true }).eq('source', 'sec');
