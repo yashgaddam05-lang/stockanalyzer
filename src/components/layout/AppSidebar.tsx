@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   BarChart3,
+  Layers,
   Bell,
   Bot,
   Brain,
@@ -43,6 +44,7 @@ const APP_SECTIONS: Section[] = [
     title: 'Research',
     items: [
       { to: '/app/explore', label: 'Explore', icon: BarChart3 },
+      { to: '/app/picks', label: 'Portfolio picks', icon: Layers },
       { to: '/app/catalysts', label: 'Catalysts', icon: CalendarDays },
       { to: '/app/backtest', label: 'Backtest', icon: FlaskConical },
       { to: '/app/track-record', label: 'Track record', icon: History },

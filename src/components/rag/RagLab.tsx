@@ -104,7 +104,7 @@ export function RagLab() {
         ))}
       </dl>
       <VsCodeAccess />
-      <TreePicks />
+      <TreePicks admin />
       <AwsCompare />
       {log.length > 0 && (
         <ul className="max-h-32 overflow-y-auto rounded-md bg-neutral-50 p-3 font-mono text-xs text-neutral-700">

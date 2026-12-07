@@ -29,7 +29,7 @@ function Cited({ text }: { text: string }) {
 }
 
 /** Hierarchical RAG: stock profiles (L1) -> filing sections (L2) -> chunks (L3) -> Claude picks and sizes positions. */
-export function TreePicks() {
+export function TreePicks({ admin = false }: { admin?: boolean }) {
   const [status, setStatus] = useState<RagTreeStatus | null>(null);
   const [portfolios, setPortfolios] = useState<{ id: string; name: string }[]>([]);
   const [goal, setGoal] = useState(GOALS[0]);
@@ -90,7 +90,7 @@ export function TreePicks() {
     <div className="space-y-3 rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-semibold">
-          <Layers className="h-4 w-4" /> Hierarchical RAG: portfolio picks
+          <Layers className="h-4 w-4" /> {admin ? 'Hierarchical RAG: portfolio picks' : 'Find picks for a goal'}
         </h3>
         <div className="flex items-center gap-2 text-xs text-neutral-500">
           {status && (
@@ -99,10 +99,10 @@ export function TreePicks() {
               {status.stale.length > 0 && ` · ${status.stale.length} stale`}
             </span>
           )}
-          <Button size="sm" variant="outline" onClick={build} disabled={busy !== null}>
+          {admin && <Button size="sm" variant="outline" onClick={build} disabled={busy !== null}>
             {busy === 'build' ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             {status && status.stocks === 0 ? 'Build tree' : 'Update tree'}
-          </Button>
+          </Button>}
         </div>
       </div>
       <p className="text-xs text-neutral-500">
@@ -137,15 +137,20 @@ export function TreePicks() {
           {busy === 'fit' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Find picks'}
         </Button>
       </div>
-      {status?.stocks === 0 && <p className="text-xs text-amber-700">The tree is empty: click Build tree first (about 2 minutes per 10 stocks).</p>}
+      {status?.stocks === 0 && (
+        <p className="text-xs text-amber-700">
+          {admin ? 'The tree is empty: click Build tree first (about 2 minutes per 10 stocks).' : 'The stock profiles are being rebuilt. Try again in a few minutes.'}
+        </p>
+      )}
       {error && <p className="text-sm text-red-600">{error}</p>}
 
       {result && (
         <div className="space-y-4">
           <p className="text-xs text-neutral-500 tabular-nums">
             {result.judged ? (result.model ?? '').replace(/^.*\//, '') : 'no judge: top fits by score'} · {(totalMs / 1000).toFixed(1)}s
-            (L1 {result.ms.level1} ms, L2 {result.ms.level2} ms, L3 {result.ms.level3} ms, judge {(result.ms.judge / 1000).toFixed(1)}s) · {cost(result.costUsd)}
+            (L1 {result.ms.level1} ms, L2 {result.ms.level2} ms, L3 {result.ms.level3} ms, judge {(result.ms.judge / 1000).toFixed(1)}s){admin && ` · ${cost(result.costUsd)}`}
             {result.held.length > 0 && ` · already holds ${result.held.map((h) => h.ticker).join(', ')}`}
+            {result.credits ? ` · ${result.credits} credits` : ''}
           </p>
 
           <div className="grid gap-2 md:grid-cols-2">
@@ -169,6 +174,11 @@ export function TreePicks() {
               );
             })}
           </div>
+          {result.overBudget && (
+            <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              Today's AI budget is used up, so these picks are ranked by score only (no AI write-up, no credits charged). Full picks return at midnight UTC.
+            </p>
+          )}
           {result.note && <p className="rounded bg-neutral-50 p-2 text-sm"><Cited text={result.note} /></p>}
 
           <details className="text-xs">

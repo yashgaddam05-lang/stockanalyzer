@@ -38,6 +38,7 @@ const PortfoliosPage = lazy(() => import('@/pages/PortfoliosPage'));
 const MarketRegimePage = lazy(() => import('@/pages/MarketRegimePage'));
 const DataHealthPage = lazy(() => import('@/pages/DataHealthPage'));
 const BacktestPage = lazy(() => import('@/pages/BacktestPage'));
+const PicksPage = lazy(() => import('@/pages/PicksPage'));
 const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
 const BotsPage = lazy(() => import('@/pages/BotsPage'));
 const TemperamentPage = lazy(() => import('@/pages/TemperamentPage'));
@@ -149,6 +150,7 @@ export default function App() {
             <Route path="market" element={<MarketRegimePage />} />
             <Route path="data-health" element={<DataHealthPage />} />
             <Route path="backtest" element={<BacktestPage />} />
+            <Route path="picks" element={<PicksPage />} />
             <Route path="track-record" element={<TrackRecordPage />} />
             <Route path="bots" element={<BotsPage />} />
             <Route path="temperament" element={<TemperamentPage />} />

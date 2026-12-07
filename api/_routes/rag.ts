@@ -3,6 +3,8 @@ import { readJsonBody, resolveAuth, sendMethodNotAllowed, sendUnauthorized, supa
 import { askRag, filingSignals, inspectChunk, ragStats, runRagIngest, type RagMode } from '../_rag.js';
 import { askAws, awsRagStatus, compareRag, syncRagToAws, type AwsMode } from '../_rag-aws.js';
 import { buildTree, portfolioFit, treeStatus, type Risk } from '../_rag-tree.js';
+import { getPlan } from '../_plan.js';
+import { LEVELS, costOf, dailyLimitUsd, spentToday } from '../_ai.js';
 
 // GET  /api/rag                                         -> what is indexed (documents, chunks, latest)
 // POST /api/rag { action: 'ask', question, k, mode }    -> run the RAG loop (mode naive | hybrid | rerank) and return every step
@@ -22,6 +24,7 @@ import { buildTree, portfolioFit, treeStatus, type Risk } from '../_rag-tree.js'
 // POST /api/rag { action: 'ingest' }                    -> index the next filings and any new research briefs
 // POST /api/rag { action: 'create_key', label }         -> new key for the VS Code MCP server; returned once, only its hash is kept
 // POST /api/rag { action: 'list_keys' } / { action: 'revoke_key', id }
+// Pro members (signed in, no key): portfolio_fit and tree_status only. Each portfolio_fit costs PICKS_CREDITS AI credits.
 // Callers outside the browser send `X-RAG-Key: 3xr_...` instead of a session; a key can read, never ingest or manage keys.
 
 const hash = (key: string) => createHash('sha256').update(key).digest('hex');
@@ -60,11 +63,100 @@ async function authorize(request: ApiRequest, response: ApiResponse): Promise<{ 
   return { via: 'admin', userId: auth.userId };
 }
 
+/** AI credits per portfolio-picks run (credits ≈ cents of model cost; one run is ~3 cents with the Sonnet judge). */
+const PICKS_CREDITS = 4;
+
+function fitInput(body: Record<string, unknown>): { goal: string; risk: Risk; picks: number; portfolioId: string | null } | null {
+  const goal = typeof body.goal === 'string' ? body.goal.trim().slice(0, 400) : '';
+  if (goal.length < 3) return null;
+  const risk: Risk = body.risk === 'conservative' || body.risk === 'aggressive' ? body.risk : 'balanced';
+  const picks = Math.min(Math.max(Number(body.picks) || 5, 1), 10);
+  const portfolioId = typeof body.portfolio_id === 'string' && body.portfolio_id ? body.portfolio_id : null;
+  return { goal, risk, picks, portfolioId };
+}
+
+/** Portfolio picks for Pro members: plan check, charge credits up front, settle with the real cost (refund if it fails). */
+async function proPicks(request: ApiRequest, response: ApiResponse, body: Record<string, unknown>): Promise<void> {
+  const auth = await resolveAuth(request);
+  if (auth.kind !== 'user') {
+    sendUnauthorized(response, auth.kind === 'invalid' ? 'Your session expired. Sign in again.' : undefined);
+    return;
+  }
+  const plan = await getPlan(auth.userId, auth.db);
+  if (plan.plan !== 'pro') {
+    response.status(402).json({ error: 'Portfolio picks are part of 3x Hunter Pro.', upgrade: true });
+    return;
+  }
+  if (body.action === 'tree_status') {
+    response.status(200).json(await treeStatus());
+    return;
+  }
+  const input = fitInput(body);
+  if (!input) {
+    response.status(400).json({ error: 'Describe the goal, e.g. "long-term growth with a few small bets".' });
+    return;
+  }
+  // Past today's AI budget the picks still run, ranked by score only (no Claude judge, no charge).
+  const overBudget = !plan.isAdmin && (await spentToday()) >= dailyLimitUsd();
+  let chargeId: number | null = null;
+  if (!overBudget) {
+    const { data, error } = await supabaseAdmin.rpc('ai_charge', {
+      p_owner: auth.userId,
+      p_credits: PICKS_CREDITS,
+      p_allowance: plan.isAdmin ? 1_000_000 : LEVELS[plan.level].credits,
+      p_size: 'portfolio_picks',
+    });
+    const charged = data as { ok: boolean; id?: number; monthly_left: number; pack_left: number; resets_at: string } | null;
+    if (error || !charged) {
+      response.status(503).json({ error: 'Portfolio picks are temporarily unavailable.' });
+      return;
+    }
+    if (!charged.ok || !charged.id) {
+      response.status(402).json({
+        error: `Portfolio picks need ${PICKS_CREDITS} AI credits and you have ${charged.monthly_left + charged.pack_left} left this month. They refresh on ${new Date(charged.resets_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}, or add a credit pack.`,
+        upgrade: true,
+      });
+      return;
+    }
+    chargeId = charged.id;
+  }
+  const settle = async (answered: boolean, model: string | null, cost: number) => {
+    if (!chargeId) return;
+    await supabaseAdmin
+      .from('ai_usage')
+      .update({ status: answered ? 'ok' : 'refunded', ...(answered ? {} : { credits: 0, from_pack: 0 }), model, cost_usd: Number(cost.toFixed(6)) })
+      .eq('id', chargeId)
+      .then(undefined, () => undefined);
+  };
+  try {
+    const result = await portfolioFit({ ...input, userId: auth.userId, judge: !overBudget });
+    // The judge failing falls back to score-ranked picks: those are free, so the credits go back.
+    await settle(result.judged, result.model, result.costUsd);
+    response.status(200).json({ ...result, overBudget, credits: chargeId && result.judged ? PICKS_CREDITS : 0 });
+  } catch (error) {
+    await settle(false, null, costOf({}));
+    throw error;
+  }
+}
+
 const modeOf = (m: unknown): RagMode => (m === 'hybrid' || m === 'rerank' ? m : m === 'naive' ? 'naive' : 'hybrid');
 
 export default async function handler(request: ApiRequest, response: ApiResponse): Promise<void> {
   if (request.method !== 'GET' && request.method !== 'POST') {
     sendMethodNotAllowed(response, ['GET', 'POST']);
+    return;
+  }
+  try {
+    // Pro members reach the portfolio picks with their session; everything else here is admins and RAG keys.
+    if (request.method === 'POST' && !headerValue(request, 'x-rag-key')) {
+      const early = readJsonBody(request) ?? {};
+      if (early.action === 'portfolio_fit' || early.action === 'tree_status') {
+        await proPicks(request, response, early);
+        return;
+      }
+    }
+  } catch (error) {
+    response.status(500).json({ error: error instanceof Error ? error.message : 'Portfolio picks failed.' });
     return;
   }
   const who = await authorize(request, response);
@@ -108,15 +200,12 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       return;
     }
     if (action === 'portfolio_fit') {
-      const goal = typeof body.goal === 'string' ? body.goal.trim().slice(0, 400) : '';
-      if (goal.length < 3) {
+      const input = fitInput(body);
+      if (!input) {
         response.status(400).json({ error: 'Describe the goal, e.g. "long-term growth with a few small bets".' });
         return;
       }
-      const risk: Risk = body.risk === 'conservative' || body.risk === 'aggressive' ? body.risk : 'balanced';
-      const picks = Math.min(Math.max(Number(body.picks) || 5, 1), 10);
-      const portfolioId = typeof body.portfolio_id === 'string' && body.portfolio_id ? body.portfolio_id : null;
-      response.status(200).json(await portfolioFit({ goal, risk, picks, portfolioId, userId: who.userId, judge: body.judge !== false }));
+      response.status(200).json(await portfolioFit({ ...input, userId: who.userId, judge: body.judge !== false }));
       return;
     }
     if (action === 'aws_status') {

@@ -812,6 +812,9 @@ export type RagPortfolioFit = {
   model: string | null; costUsd: number;
   ms: { embed: number; level1: number; level2: number; level3: number; judge: number };
   tree: { stocks: number; sections: number; chunks: number };
+  /** Pro runs: past today's AI budget the picks are score-ranked only; credits charged for this run. */
+  overBudget?: boolean;
+  credits?: number;
 };
 
 export function getRagTreeStatus(): Promise<RagTreeStatus> {

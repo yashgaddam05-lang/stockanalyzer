@@ -43,6 +43,7 @@ export const PRIVATE_COLUMNS: NavColumn[] = [
     title: 'Research tools',
     items: [
       { to: '/app/explore', label: 'Explore', desc: 'Screen every scored stock' },
+      { to: '/app/picks', label: 'Portfolio picks', desc: 'AI picks from SEC filings (Pro)' },
       { to: '/app/catalysts', label: 'Catalysts', desc: 'Earnings and events calendar' },
       { to: '/app/market', label: 'Market regime', desc: 'Risk-on or risk-off today' },
       { to: '/app/backtest', label: 'Backtest', desc: 'Test the score on history' },
