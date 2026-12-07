@@ -325,6 +325,7 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
     // Shared research: reuse today's briefs; Researched and up research missing tickers now and save them for everyone.
     let research = '';
     let filings = '';
+    let filingInfo: Record<string, unknown> | null = null;
     let web = spec.web;
     if (spec.research !== 'none') {
       const tickers = await detectTickers(`${question}\n${context}`, spec.researchTickers);
@@ -341,6 +342,10 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
       ]);
       researchHits = hits;
       filings = filingsBlock(found.chunks, found.profiles);
+      filingInfo = { route: found.route, excerpts: found.chunks.length, stocks: new Set(found.chunks.map((c) => c.ticker)).size, profiles: found.profiles.length, scope: found.scope, ...(found.error ? { error: found.error.slice(0, 200) } : {}) };
+      if (found.chunks.length) {
+        send('status', { working: true, seconds: Math.round((Date.now() - started) / 1000), step: `Reading ${found.chunks.length} SEC filing excerpts across ${filingInfo.stocks} ${filingInfo.stocks === 1 ? 'company' : 'companies'}` });
+      }
       // One source line per filing, listing every excerpt taken from it: "F1, F3 · AAPL 10-K filed ... (SEC filing)".
       const byUrl = new Map<string, { refs: string[]; c: RagChunk }>();
       found.chunks.forEach((c, i) => c.url && (byUrl.get(c.url)?.refs.push(`F${i + 1}`) ?? byUrl.set(c.url, { refs: [`F${i + 1}`], c })));
@@ -410,7 +415,7 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
     }
     if (sources.size) send('sources', { sources: [...sources].map(([url, title]) => ({ url, title })) });
     if (finish === 'content_filter') send('error', { error: 'The assistant cannot help with that request.' });
-    else send('done', { stop_reason: finish, truncated: finish === 'length', size, credits });
+    else send('done', { stop_reason: finish, truncated: finish === 'length', size, credits, filings: filingInfo });
   } catch (error) {
     console.error('assistant error', (error as LlmError)?.status ?? '', (error as Error)?.message ?? error);
     send('error', { error: errorText(error) });
@@ -451,8 +456,10 @@ async function ownTickers(db: SupabaseClient, userId: string): Promise<string[]>
  * profiles missed a theme. With no company named, flat hits must share keywords or be very close in meaning, so "how
  * do alerts work" pulls in no 10-K. Never throws: filings are extra evidence.
  */
-async function filingEvidence(question: string, tickers: string[], k: number, db: SupabaseClient, userId: string): Promise<{ chunks: RagChunk[]; profiles: TreeStock[] }> {
-  if (k <= 0) return { chunks: [], profiles: [] };
+type Evidence = { chunks: RagChunk[]; profiles: TreeStock[]; route: 'none' | 'flat' | 'tree'; scope: number; error?: string };
+
+async function filingEvidence(question: string, tickers: string[], k: number, db: SupabaseClient, userId: string): Promise<Evidence> {
+  if (k <= 0) return { chunks: [], profiles: [], route: 'none', scope: 0 };
   try {
     // Route on the companies the question itself names (the screen context can add others).
     const named = await namedInQuestion(question);
@@ -463,15 +470,16 @@ async function filingEvidence(question: string, tickers: string[], k: number, db
       const named = r.tickers.length > 0;
       return r.chunks.filter((c) => named || c.kw_rank != null || c.similarity >= 0.82).slice(0, n);
     };
-    if (!across) return { chunks: await flat(k), profiles: [] };
+    if (!across) return { chunks: await flat(k), profiles: [], route: 'flat', scope: tickers.length };
     const scope = mine ? await ownTickers(db, userId) : named;
     const [tree, extra] = await Promise.all([treeSearch(question, { tickers: scope.length ? scope : undefined, stocks: Math.min(6, Math.ceil(k / 1.5)), k: k - 2 }), flat(4)]);
     const seen = new Set(tree.chunks.map((c) => c.id));
     const chunks = [...(tree.chunks as RagChunk[]), ...extra.filter((c) => !seen.has(c.id))].slice(0, k);
-    return { chunks, profiles: tree.ranked.slice(0, 15) };
+    return { chunks, profiles: tree.ranked.slice(0, 15), route: 'tree', scope: scope.length };
   } catch (error) {
-    console.warn('assistant filing search failed', (error as Error)?.message ?? error);
-    return { chunks: [], profiles: [] };
+    const message = (error as Error)?.message ?? (error as { message?: string })?.message ?? String(error);
+    console.warn('assistant filing search failed', message);
+    return { chunks: [], profiles: [], route: 'none', scope: 0, error: message };
   }
 }
 
