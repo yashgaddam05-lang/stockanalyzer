@@ -145,8 +145,9 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     }
     if (job === 'rag-aws') {
       // On demand (no schedule): only the Supabase -> S3 -> Bedrock KB sync; the nightly 'rag' job also runs it.
-      const result = await syncRagToAws({ deadlineMs: 270_000 });
-      response.status(200).json({ job, ok: true, result });
+      // Secret-gated, so the reason is safe to return (the generic 500 below hides it).
+      const result = await syncRagToAws({ deadlineMs: 270_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
+      response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), result });
       return;
     }
     if (job === 'rag') {

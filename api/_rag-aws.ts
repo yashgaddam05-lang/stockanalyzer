@@ -8,7 +8,7 @@
 //   RAG_AWS_KB_ID           Bedrock knowledge base id (stack output KnowledgeBaseId)
 //   RAG_AWS_DS_ID           its data source id (stack output DataSourceId)
 //   RAG_AWS_BUCKET          corpus bucket (stack output CorpusBucket)
-//   RAG_AWS_ROLE_ARN        role Vercel assumes (falls back to BEDROCK_ROLE_ARN)
+//   RAG_AWS_ROLE_ARN        role Vercel assumes (falls back to BEDROCK_ROLE_ARN, then AGENTS_ROLE_ARN)
 //   RAG_AWS_REGION          default BEDROCK_REGION or us-east-1
 //   RAG_AWS_GEN_MODEL       model for RetrieveAndGenerate (an inference-profile id or ARN); default us.anthropic.claude-haiku-5-5
 import { Sha256 } from '@aws-crypto/sha256-js';
@@ -20,7 +20,7 @@ import { completeChat, type Usage } from './_llm.js';
 import { costOf } from './_ai.js';
 
 const region = () => process.env.RAG_AWS_REGION || process.env.BEDROCK_REGION || 'us-east-1';
-const roleArn = () => process.env.RAG_AWS_ROLE_ARN || process.env.BEDROCK_ROLE_ARN;
+const roleArn = () => process.env.RAG_AWS_ROLE_ARN || process.env.BEDROCK_ROLE_ARN || process.env.AGENTS_ROLE_ARN;
 const kbId = () => process.env.RAG_AWS_KB_ID ?? '';
 const dsId = () => process.env.RAG_AWS_DS_ID ?? '';
 const bucket = () => process.env.RAG_AWS_BUCKET ?? '';
