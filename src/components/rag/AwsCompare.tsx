@@ -40,6 +40,8 @@ function Side({ title, side, shared }: { title: string; side: RagAwsSide; shared
           {side.mode} · {shortModel(side.model)} · {(msOf(side.ms) / 1000).toFixed(1)}s · {costLabel(side.costUsd, side.model)}
         </span>
       </div>
+      {side.store && <p className="text-xs text-neutral-500">{side.store}</p>}
+      {side.note && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">{side.note}</p>}
       {side.answer ? <Answer text={side.answer} /> : <p className="text-sm text-neutral-500">(no answer)</p>}
       <ol className="space-y-1 text-xs">
         {(side.chunks ?? []).map((c, i) => (
@@ -62,7 +64,7 @@ export function AwsCompare() {
   const [status, setStatus] = useState<RagAwsStatus | null>(null);
   const [question, setQuestion] = useState('What are the biggest risks for NVIDIA?');
   const [mode, setMode] = useState<RagMode>('rerank');
-  const [awsMode, setAwsMode] = useState<'retrieve' | 'generate'>('retrieve');
+  const [awsMode, setAwsMode] = useState<'retrieve' | 'generate' | 'vectors'>('retrieve');
   const [result, setResult] = useState<RagCompare | null>(null);
   const [busy, setBusy] = useState<'compare' | 'sync' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +116,7 @@ export function AwsCompare() {
           </Button>
         </div>
       </div>
-      <p className="text-xs text-neutral-500">Bedrock Knowledge Base · Titan Text Embeddings V2 (1024-dim) · S3 Vectors. Same chunks as Supabase, so green rows are chunks both picked.</p>
+      <p className="text-xs text-neutral-500">Bedrock Knowledge Base (Titan V2, 1024-dim) or S3 Vectors direct (gte-small, 384-dim); while the KB has no Bedrock quota, AWS answers from S3 Vectors. Same chunks as Supabase, so green rows are chunks both picked.</p>
       <div className="flex flex-wrap gap-2">
         <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} className="min-w-64 flex-1 rounded-md border px-3 py-2 text-sm" placeholder="Ask both pipelines…" aria-label="Question for both pipelines" />
         <select value={mode} onChange={(e) => setMode(e.target.value as RagMode)} className="rounded-md border px-2 text-sm" aria-label="Supabase mode">
@@ -122,9 +124,10 @@ export function AwsCompare() {
           <option value="hybrid">Supabase hybrid</option>
           <option value="rerank">Supabase rerank</option>
         </select>
-        <select value={awsMode} onChange={(e) => setAwsMode(e.target.value as 'retrieve' | 'generate')} className="rounded-md border px-2 text-sm" aria-label="AWS mode">
+        <select value={awsMode} onChange={(e) => setAwsMode(e.target.value as 'retrieve' | 'generate' | 'vectors')} className="rounded-md border px-2 text-sm" aria-label="AWS mode">
           <option value="retrieve">AWS Retrieve + same prompt</option>
           <option value="generate">AWS RetrieveAndGenerate</option>
+          <option value="vectors">AWS S3 Vectors (direct)</option>
         </select>
         <Button onClick={run} disabled={busy !== null}>
           {busy === 'compare' ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Compare

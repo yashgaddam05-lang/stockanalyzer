@@ -11,12 +11,18 @@
 //   RAG_AWS_ROLE_ARN        role Vercel assumes (falls back to BEDROCK_ROLE_ARN, then AGENTS_ROLE_ARN)
 //   RAG_AWS_REGION          default BEDROCK_REGION or us-east-1
 //   RAG_AWS_GEN_MODEL       model for RetrieveAndGenerate (an inference-profile id or ARN); default us.anthropic.claude-haiku-5-5
+//   RAG_AWS_VECTOR_BUCKET   S3 Vectors bucket; default the corpus bucket's name with rag-corpus -> rag-vectors
+//
+// Two AWS engines over the same chunks:
+//   Bedrock KB   Titan V2 vectors, managed Retrieve / RetrieveAndGenerate (needs Bedrock model quota)
+//   S3 Vectors   index rag-chunks-gte holds Supabase's own gte-small vectors, queried directly with QueryVectors
+//                (no Bedrock model quota). 'retrieve' and 'generate' fall back to it when the KB is throttled.
 import { randomUUID } from 'node:crypto';
 import { Sha256 } from '@aws-crypto/sha256-js';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { awsCredentialsProvider } from '@vercel/functions/oidc';
 import { supabaseAdmin } from './_supabase.js';
-import { askRag, type RagMode } from './_rag.js';
+import { askRag, embed, parseVector, type RagMode } from './_rag.js';
 import { completeChat, type Usage } from './_llm.js';
 import { costOf } from './_ai.js';
 
@@ -26,6 +32,9 @@ const kbId = () => process.env.RAG_AWS_KB_ID ?? '';
 const dsId = () => process.env.RAG_AWS_DS_ID ?? '';
 const bucket = () => process.env.RAG_AWS_BUCKET ?? '';
 const genModel = () => process.env.RAG_AWS_GEN_MODEL || 'us.anthropic.claude-haiku-5-5';
+const vectorBucket = () => process.env.RAG_AWS_VECTOR_BUCKET || bucket().replace('rag-corpus', 'rag-vectors');
+const GTE_INDEX = 'rag-chunks-gte';
+const VECTORS_MANIFEST = 'state/vectors.json';
 
 // Same answer models and rules as the Supabase pipeline, so "retrieve" mode compares retrieval alone.
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
@@ -165,11 +174,59 @@ export async function retrieveAws(question: string, k = 6, tickers?: string[]): 
   return { chunks: (out.retrievalResults ?? []).map(toChunk), ms: Date.now() - t0 };
 }
 
-export type AwsMode = 'retrieve' | 'generate';
+async function s3vectors<T>(op: string, payload: unknown): Promise<T> {
+  const host = `s3vectors.${region()}.api.aws`;
+  const body = JSON.stringify(payload);
+  const res = await withRetry(() => awsFetch('s3vectors', host, 'POST', `/${op}`, body));
+  const text = await res.text();
+  if (!res.ok) throw new Error(`S3 Vectors ${op} ${res.status}: ${text.slice(0, 300)}`);
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+/** S3 Vectors QueryVectors on the gte-small index: the question is embedded exactly as Supabase embeds it. */
+export async function queryVectorsAws(question: string, k = 6, tickers?: string[]): Promise<{ chunks: AwsChunk[]; ms: number }> {
+  const t0 = Date.now();
+  const [vector] = await embed([question]);
+  const list = (tickers ?? []).map((t) => t.toUpperCase());
+  const filter = list.length === 1 ? { ticker: list[0] } : list.length > 1 ? { ticker: { $in: list } } : undefined;
+  const out = await s3vectors<{ vectors?: { key: string; distance?: number; metadata?: Record<string, unknown> }[] }>('QueryVectors', {
+    vectorBucketName: vectorBucket(),
+    indexName: GTE_INDEX,
+    topK: k,
+    queryVector: { float32: vector },
+    returnMetadata: true,
+    returnDistance: true,
+    ...(filter ? { filter } : {}),
+  });
+  const chunks = (out.vectors ?? []).map((v): AwsChunk => {
+    const m = v.metadata ?? {};
+    const str = (x: unknown) => (typeof x === 'string' && x ? x : null);
+    return {
+      id: Number(v.key),
+      doc_id: m.doc_id === undefined ? null : Number(m.doc_id),
+      ticker: str(m.ticker),
+      section: str(m.section),
+      title: str(m.title) ?? '(untitled)',
+      url: str(m.url),
+      content: str(m.text) ?? '',
+      score: Math.round((1 - (v.distance ?? 1)) * 10_000) / 10_000,
+      s3: null,
+    };
+  });
+  return { chunks, ms: Date.now() - t0 };
+}
+
+const throttled = (e: unknown) => /\b429\b|Throttl|rate is too high|Too many requests/i.test(String((e as Error)?.message ?? e));
+
+export type AwsMode = 'retrieve' | 'generate' | 'vectors';
 
 export type AwsAnswer = {
   engine: 'aws';
   mode: AwsMode;
+  /** Which AWS store and vectors answered: "Bedrock KB · Titan V2" or "S3 Vectors · gte-small". */
+  store: string;
+  /** Set when the requested mode could not run and another AWS path answered instead. */
+  note?: string;
   answer: string;
   chunks: AwsChunk[];
   /** generate only: each cited span of the answer and the chunks behind it. */
@@ -182,15 +239,85 @@ export type AwsAnswer = {
 /**
  * mode 'retrieve': Bedrock Retrieve, then the same answer prompt and models as the Supabase pipeline (fair comparison).
  * mode 'generate': Bedrock RetrieveAndGenerate (retrieval + Claude + native citations in one call).
+ * mode 'vectors': S3 Vectors QueryVectors on Supabase's gte-small vectors, then the same answer prompt.
+ * While the Bedrock KB is throttled (no model quota), 'retrieve' and 'generate' answer through 'vectors' with a note.
  */
 export async function askAws(question: string, opts: { k?: number; mode?: AwsMode; tickers?: string[] } = {}): Promise<AwsAnswer> {
   if (!ragAwsConfigured()) throw new Error('RAG on AWS is not configured (RAG_AWS_KB_ID, role).');
   const k = opts.k ?? 6;
   const t0 = Date.now();
   const queryCost = (question.length / 4 / 1e6) * TITAN_PER_MTOK;
+  const fallback = (why: string) => answerFromVectors(question, k, opts.tickers, t0, `${why}; answered from S3 Vectors (gte-small) instead.`);
+
+  if (opts.mode === 'vectors') return answerFromVectors(question, k, opts.tickers, t0);
 
   if (opts.mode === 'generate') {
-    const filter = tickerFilter(opts.tickers);
+    try {
+      return await generateAws(question, k, opts.tickers, t0, queryCost);
+    } catch (e) {
+      if (throttled(e)) return fallback('Bedrock KB is throttled (account model quota is 0)');
+      throw e;
+    }
+  }
+
+  let retrieved: { chunks: AwsChunk[]; ms: number };
+  try {
+    retrieved = await retrieveAws(question, k, opts.tickers);
+  } catch (e) {
+    if (throttled(e)) return fallback('Bedrock KB is throttled (account model quota is 0)');
+    throw e;
+  }
+  if (!retrieved.chunks.length) return fallback('Bedrock KB has no vectors yet');
+  const answered = await answerChunks(question, retrieved.chunks);
+  return {
+    engine: 'aws',
+    mode: 'retrieve',
+    store: 'Bedrock KB · Titan V2',
+    answer: answered.answer,
+    chunks: retrieved.chunks,
+    citations: [],
+    model: answered.model,
+    costUsd: queryCost + answered.costUsd,
+    ms: { retrieve: retrieved.ms, answer: answered.ms, total: Date.now() - t0 },
+  };
+}
+
+async function answerChunks(question: string, chunks: AwsChunk[]): Promise<{ answer: string; model: string | null; costUsd: number; ms: number }> {
+  const context = chunks.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n');
+  let usage: Usage = {};
+  const t1 = Date.now();
+  const answer = await completeChat({
+    tier: 'member',
+    models: ANSWER_MODELS,
+    system: [{ text: SYSTEM }],
+    messages: [{ role: 'user', content: `<excerpts>\n${context || '(no excerpts found)'}\n</excerpts>\n\nQuestion: ${question}` }],
+    maxTokens: 1200,
+    effort: 'low',
+    onUsage: (u) => (usage = u),
+  });
+  return { answer: answer.trim(), model: usage.model ?? null, costUsd: costOf(usage), ms: Date.now() - t1 };
+}
+
+async function answerFromVectors(question: string, k: number, tickers: string[] | undefined, t0: number, note?: string): Promise<AwsAnswer> {
+  const { chunks, ms } = await queryVectorsAws(question, k, tickers);
+  const answered = await answerChunks(question, chunks);
+  return {
+    engine: 'aws',
+    mode: 'vectors',
+    store: 'S3 Vectors · gte-small',
+    ...(note ? { note } : {}),
+    answer: answered.answer,
+    chunks,
+    citations: [],
+    model: answered.model,
+    costUsd: answered.costUsd,
+    ms: { retrieve: ms, answer: answered.ms, total: Date.now() - t0 },
+  };
+}
+
+async function generateAws(question: string, k: number, tickers: string[] | undefined, t0: number, queryCost: number): Promise<AwsAnswer> {
+  {
+    const filter = tickerFilter(tickers);
     const model = genModel();
     const modelArn = model.startsWith('arn:') ? model : `arn:aws:bedrock:${region()}:${await accountId()}:inference-profile/${model}`;
     const out = await bedrockJson<{
@@ -227,6 +354,7 @@ export async function askAws(question: string, opts: { k?: number; mode?: AwsMod
     return {
       engine: 'aws',
       mode: 'generate',
+      store: 'Bedrock KB · Titan V2',
       answer: (out.output?.text ?? '').trim(),
       chunks,
       citations,
@@ -235,30 +363,6 @@ export async function askAws(question: string, opts: { k?: number; mode?: AwsMod
       ms: { retrieve: 0, answer: ms, total: ms },
     };
   }
-
-  const { chunks, ms: retrieveMs } = await retrieveAws(question, k, opts.tickers);
-  const context = chunks.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n');
-  let usage: Usage = {};
-  const t1 = Date.now();
-  const answer = await completeChat({
-    tier: 'member',
-    models: ANSWER_MODELS,
-    system: [{ text: SYSTEM }],
-    messages: [{ role: 'user', content: `<excerpts>\n${context || '(no excerpts found)'}\n</excerpts>\n\nQuestion: ${question}` }],
-    maxTokens: 1200,
-    effort: 'low',
-    onUsage: (u) => (usage = u),
-  });
-  return {
-    engine: 'aws',
-    mode: 'retrieve',
-    answer: answer.trim(),
-    chunks,
-    citations: [],
-    model: usage.model ?? null,
-    costUsd: queryCost + costOf(usage),
-    ms: { retrieve: retrieveMs, answer: Date.now() - t1, total: Date.now() - t0 },
-  };
 }
 
 let cachedAccount: string | null = null;
@@ -432,6 +536,11 @@ export async function syncRagToAws(opts: { deadlineMs?: number; maxDocs?: number
   await saveManifest(manifest);
   log.push(`exported ${exportedDocs} docs (${exportedChunks} chunks), removed ${deletedDocs}`);
 
+  const vec = await syncVectors(docs, live, started + deadline, log).catch((e: unknown) => {
+    log.push(`vectors: ${(e as Error).message.slice(0, 200)}`);
+    return { remaining: 0 };
+  });
+
   let ingestionJobId: string | null = null;
   // Start a job when something changed, or when the last job never finished cleanly (e.g. embedding quota throttled it).
   let lastStatus: string | null = null;
@@ -454,7 +563,61 @@ export async function syncRagToAws(opts: { deadlineMs?: number; maxDocs?: number
       log.push(`ingestion not started: ${(e as Error).message.slice(0, 160)}`);
     }
   }
-  return { exportedDocs, exportedChunks, deletedDocs, remainingDocs: Math.max(0, todo.length - exportedDocs), ingestionJobId, log };
+  return { exportedDocs, exportedChunks, deletedDocs, remainingDocs: Math.max(0, todo.length - exportedDocs, vec.remaining), ingestionJobId, log };
+}
+
+/**
+ * Copies Supabase's own gte-small vectors (and the chunk text, as non-filterable metadata) into the S3 Vectors index
+ * rag-chunks-gte, so AWS can answer with QueryVectors without any Bedrock model. Own manifest, same incremental rules.
+ */
+async function syncVectors(docs: DocRow[], live: Set<string>, deadlineAt: number, log: string[]): Promise<{ remaining: number }> {
+  const mres = await s3('GET', VECTORS_MANIFEST);
+  const manifest: Record<string, number[]> = mres.ok ? ((await mres.json()) as Record<string, number[]>) : {};
+  const save = async () => {
+    const r = await s3('PUT', VECTORS_MANIFEST, JSON.stringify(manifest));
+    if (!r.ok) throw new Error(`S3 vectors manifest PUT ${r.status}`);
+  };
+
+  let removed = 0;
+  for (const [docId, ids] of Object.entries(manifest)) {
+    if (live.has(docId) || Date.now() > deadlineAt) continue;
+    for (let i = 0; i < ids.length; i += 500) {
+      await s3vectors('DeleteVectors', { vectorBucketName: vectorBucket(), indexName: GTE_INDEX, keys: ids.slice(i, i + 500).map(String) });
+    }
+    delete manifest[docId];
+    removed++;
+  }
+
+  const todo = docs.filter((d) => !manifest[String(d.id)]);
+  let done = 0;
+  let vectors = 0;
+  for (const doc of todo) {
+    if (Date.now() > deadlineAt) break;
+    const { data, error } = await supabaseAdmin.from('rag_chunks').select('id, section, content, embedding').eq('doc_id', doc.id);
+    if (error) throw error;
+    const rows = (data ?? []) as { id: number; section: string | null; content: string; embedding: unknown }[];
+    for (let i = 0; i < rows.length; i += 100) {
+      await s3vectors('PutVectors', {
+        vectorBucketName: vectorBucket(),
+        indexName: GTE_INDEX,
+        vectors: rows.slice(i, i + 100).map((c) => {
+          const metadata: Record<string, string | number> = { chunk_id: c.id, doc_id: doc.id, title: doc.title.slice(0, 300), text: c.content.slice(0, 8000), source: doc.source };
+          if (doc.ticker) metadata.ticker = doc.ticker;
+          if (doc.form) metadata.form = doc.form;
+          if (c.section) metadata.section = c.section;
+          if (doc.url) metadata.url = doc.url;
+          return { key: String(c.id), data: { float32: parseVector(c.embedding) }, metadata };
+        }),
+      });
+    }
+    manifest[String(doc.id)] = rows.map((r) => r.id);
+    done++;
+    vectors += rows.length;
+    if (done % 10 === 0) await save();
+  }
+  await save();
+  log.push(`vectors: loaded ${done} docs (${vectors} vectors) into S3 Vectors, removed ${removed}`);
+  return { remaining: Math.max(0, todo.length - done) };
 }
 
 /** What the KB holds: latest ingestion job and its counts. */

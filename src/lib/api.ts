@@ -759,6 +759,9 @@ export function askRag(question: string, k = 6, mode: RagMode = 'hybrid'): Promi
 export type RagAwsSide = {
   engine?: 'supabase' | 'aws';
   mode?: string;
+  /** AWS only: which store answered ("Bedrock KB · Titan V2" or "S3 Vectors · gte-small") and why, if it fell back. */
+  store?: string;
+  note?: string;
   answer?: string;
   chunks?: { id: number | null; doc_id: number | null; ticker: string | null; section: string | null; title: string; url: string | null; score: number | null; preview?: string }[];
   citations?: { text: string; chunkIds: (number | null)[] }[];
@@ -776,7 +779,7 @@ export type RagCompare = {
 export type RagAwsStatus = { configured: boolean; kbId: string | null; latestJob: { status?: string; startedAt?: string; updatedAt?: string; statistics?: Record<string, number> } | null };
 
 /** Same question through Supabase (hybrid/rerank) and the Bedrock Knowledge Base on AWS, side by side. */
-export function compareRagAws(question: string, mode: RagMode = 'rerank', awsMode: 'retrieve' | 'generate' = 'retrieve', k = 6): Promise<RagCompare> {
+export function compareRagAws(question: string, mode: RagMode = 'rerank', awsMode: 'retrieve' | 'generate' | 'vectors' = 'retrieve', k = 6): Promise<RagCompare> {
   return request<RagCompare>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'compare', question, k, mode, aws_mode: awsMode }) });
 }
 

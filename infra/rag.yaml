@@ -39,6 +39,20 @@ Resources:
         NonFilterableMetadataKeys: [AMAZON_BEDROCK_TEXT, AMAZON_BEDROCK_METADATA, url, title]
     DependsOn: VectorBucket
 
+  # Second index, filled straight from Supabase's existing gte-small vectors (384-dim) and queried directly with
+  # QueryVectors. Needs no Bedrock model quota, so the AWS engine answers even while the Titan quota is pending.
+  GteIndex:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketName: !Sub 3xhunter-rag-vectors-${AWS::AccountId}
+      IndexName: rag-chunks-gte
+      DataType: float32
+      Dimension: 384
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        NonFilterableMetadataKeys: [text, title, url]
+    DependsOn: VectorBucket
+
   KbRole:
     Type: AWS::IAM::Role
     Properties:
@@ -125,9 +139,13 @@ Resources:
           - Effect: Allow
             Action: s3:ListBucket
             Resource: !GetAtt CorpusBucket.Arn
+          - Effect: Allow
+            Action: [s3vectors:PutVectors, s3vectors:QueryVectors, s3vectors:GetVectors, s3vectors:DeleteVectors, s3vectors:ListVectors, s3vectors:GetIndex]
+            Resource: !GetAtt GteIndex.IndexArn
 
 Outputs:
   KnowledgeBaseId: { Value: !Ref KnowledgeBase }
   DataSourceId: { Value: !GetAtt DataSource.DataSourceId }
   CorpusBucket: { Value: !Ref CorpusBucket }
   VectorIndexArn: { Value: !GetAtt VectorIndex.IndexArn }
+  GteIndexArn: { Value: !GetAtt GteIndex.IndexArn }
