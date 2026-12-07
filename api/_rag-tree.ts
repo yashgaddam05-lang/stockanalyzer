@@ -459,3 +459,60 @@ export async function portfolioFit(opts: { goal: string; risk: Risk; picks: numb
     tree: { stocks: nodes.length, sections: secCount ?? 0, chunks: chunkCount ?? 0 },
   };
 }
+
+// ---------- tree search for the assistant ----------
+
+export type TreeStock = { ticker: string; company: string; sector: string | null; style: string; profile: string; scores: Scores; similarity: number };
+export type TreeChunk = { id: number; doc_id: number; ticker: string | null; section: string | null; content: string; similarity: number; title: string; url: string | null; published_at: string | null };
+
+/**
+ * Hierarchical retrieval for a question that spans companies ("which of my stocks has the worst dilution risk?").
+ * L1: rank every stock profile (or only `tickers`) by meaning. L2: the best sections of the top stocks.
+ * L3: the closest chunks inside those sections. Returns all ranked profiles (for comparing scores) and the chunks.
+ * No model call: embeddings and SQL only.
+ */
+export async function treeSearch(question: string, opts: { tickers?: string[]; stocks?: number; k?: number } = {}): Promise<{ ranked: TreeStock[]; chunks: TreeChunk[] }> {
+  const top = opts.stocks ?? 5;
+  const k = opts.k ?? 8;
+  let nodeQuery = supabaseAdmin.from('rag_nodes').select('ticker, summary, facts, embedding').eq('level', 'stock').limit(1000);
+  if (opts.tickers?.length) nodeQuery = nodeQuery.in('ticker', opts.tickers.map((t) => t.toUpperCase()));
+  const [[vec], { data: nodeRows, error }] = await Promise.all([embed([question]), nodeQuery]);
+  if (error) throw error;
+  const ranked: TreeStock[] = ((nodeRows ?? []) as { ticker: string; summary: string; facts: Facts; embedding: unknown }[])
+    .map((n) => ({
+      ticker: n.ticker,
+      company: n.facts.company,
+      sector: n.facts.sector ?? null,
+      style: n.facts.style,
+      profile: n.summary,
+      scores: n.facts.scores,
+      similarity: Math.round(cosine(vec, parseVector(n.embedding)) * 10_000) / 10_000,
+    }))
+    .sort((a, b) => b.similarity - a.similarity);
+  const chosenStocks = ranked.slice(0, top).map((s) => s.ticker);
+  if (!chosenStocks.length) return { ranked, chunks: [] };
+
+  const { data: secRows, error: secError } = await supabaseAdmin.from('rag_nodes').select('ticker, doc_id, section, embedding').eq('level', 'section').in('ticker', chosenStocks);
+  if (secError) throw secError;
+  const sections = ((secRows ?? []) as { ticker: string; doc_id: number; section: string | null; embedding: unknown }[])
+    .map((r) => ({ ...r, sim: cosine(vec, parseVector(r.embedding)) }))
+    .sort((a, b) => b.sim - a.sim);
+  const chosen = chosenStocks.flatMap((t) => sections.filter((s) => s.ticker === t).slice(0, SECTIONS_PER_STOCK));
+  if (!chosen.length) return { ranked, chunks: [] };
+
+  const { data: chunkRows, error: chunkError } = await supabaseAdmin.rpc('rag_match_scoped', {
+    query_embedding: JSON.stringify(vec),
+    doc_ids: chosen.map((s) => s.doc_id),
+    sections: chosen.map((s) => s.section),
+    per_pair: 2,
+  });
+  if (chunkError) throw chunkError;
+  const raw = (chunkRows ?? []) as TreeChunk[];
+  // Round-robin across the stocks in L1 order, so every top stock gets evidence before any gets a second excerpt.
+  const perStock = chosenStocks.map((t) => raw.filter((c) => c.ticker === t).slice(0, CHUNKS_PER_STOCK));
+  const chunks: TreeChunk[] = [];
+  for (let round = 0; chunks.length < k && perStock.some((l) => l.length > round); round++) {
+    for (const list of perStock) if (list[round] && chunks.length < k) chunks.push(list[round]);
+  }
+  return { ranked, chunks };
+}

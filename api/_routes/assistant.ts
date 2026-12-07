@@ -28,7 +28,9 @@ import {
   type Usage,
 } from '../_ai.js';
 import { briefsBlock, briefsFor, detectTickers } from '../_research.js';
-import { askRag, type RagChunk } from '../_rag.js';
+import { askRag, detectTickers as namedInQuestion, type RagChunk } from '../_rag.js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { treeSearch, type TreeStock } from '../_rag-tree.js';
 import { visitorHash } from '../_visitor.js';
 import { getPlan } from '../_plan.js';
 import { accountContext, openSession, saveTranscript, summarizeFinishedSessions, type Turn } from '../_assistant-account.js';
@@ -335,13 +337,13 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
           ownerId: auth.userId,
           onResearch: (names) => send('status', { working: true, seconds: Math.round((Date.now() - started) / 1000), step: `Researching ${names.join(', ')} live` }),
         }),
-        filingExcerpts(question, tickers, FILING_K[size]),
+        filingEvidence(question, tickers, FILING_K[size], auth.db, auth.userId),
       ]);
       researchHits = hits;
-      filings = filingsBlock(found);
+      filings = filingsBlock(found.chunks, found.profiles);
       // One source line per filing, listing every excerpt taken from it: "F1, F3 · AAPL 10-K filed ... (SEC filing)".
       const byUrl = new Map<string, { refs: string[]; c: RagChunk }>();
-      found.forEach((c, i) => c.url && (byUrl.get(c.url)?.refs.push(`F${i + 1}`) ?? byUrl.set(c.url, { refs: [`F${i + 1}`], c })));
+      found.chunks.forEach((c, i) => c.url && (byUrl.get(c.url)?.refs.push(`F${i + 1}`) ?? byUrl.set(c.url, { refs: [`F${i + 1}`], c })));
       for (const [url, { refs, c }] of byUrl) {
         const name = c.ticker && !c.title.startsWith(c.ticker) ? `${c.ticker} ${c.title}` : c.title;
         if (!sources.has(url)) sources.set(url, `${refs.join(', ')} · ${name} (SEC filing)`);
@@ -426,27 +428,66 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
 /** Filing excerpts per answer size (Quick answers read none). */
 const FILING_K: Record<Size, number> = { quick: 0, standard: 4, researched: 6, deep: 8, report: 10 };
 
+const MINE = /\b(my|mine|i own|i hold|holdings|my portfolio|my watchlist)\b/i;
+const ACROSS = /\b(which|compare|comparison|versus|vs\.?|rank|ranking|best|worst|most|least|strongest|weakest|safest|riskiest|top|any of)\b/i;
+
+/** The user's own tickers: portfolio positions plus watchlist items. */
+async function ownTickers(db: SupabaseClient, userId: string): Promise<string[]> {
+  const [{ data: pos }, { data: lists }] = await Promise.all([
+    db.from('positions').select('ticker').eq('owner_id', userId).limit(500),
+    db.from('watchlists').select('id').eq('owner_id', userId),
+  ]);
+  const ids = ((lists ?? []) as { id: string }[]).map((l) => l.id);
+  const { data: items } = ids.length ? await db.from('watchlist_items').select('ticker').in('watchlist_id', ids).limit(500) : { data: [] };
+  return [...new Set([...((pos ?? []) as { ticker: string }[]), ...((items ?? []) as { ticker: string }[])].map((r) => r.ticker.toUpperCase()))];
+}
+
 /**
- * The SEC filing excerpts most relevant to the question: hybrid search (vector + keyword), restricted to the named
- * companies when there are any. With no company named, an excerpt must share keywords with the question or be very
- * close in meaning, so "how do alerts work" does not pull in a 10-K. Never throws: filings are extra evidence.
+ * Filing evidence for an answer. One company named: flat hybrid search inside its filings (vector + keyword) finds the
+ * excerpts directly. A question across companies ("which of my stocks has the worst dilution risk?", "compare NVDA and
+ * AMD", "which chip makers have strong balance sheets?") goes down the hierarchical tree instead: rank every stock
+ * profile (or only the user's / the named ones), read the best stocks' sections, then their chunks, so each top stock
+ * gets evidence and the model can compare all profiles' 0-10 scores. A couple of flat hits are added in case the
+ * profiles missed a theme. With no company named, flat hits must share keywords or be very close in meaning, so "how
+ * do alerts work" pulls in no 10-K. Never throws: filings are extra evidence.
  */
-async function filingExcerpts(question: string, tickers: string[], k: number): Promise<RagChunk[]> {
-  if (k <= 0) return [];
+async function filingEvidence(question: string, tickers: string[], k: number, db: SupabaseClient, userId: string): Promise<{ chunks: RagChunk[]; profiles: TreeStock[] }> {
+  if (k <= 0) return { chunks: [], profiles: [] };
   try {
-    const r = await askRag(question, k, 'hybrid', { answer: false, tickers: tickers.length ? tickers : undefined });
-    const named = r.tickers.length > 0;
-    return r.chunks.filter((c) => named || c.kw_rank != null || c.similarity >= 0.82).slice(0, k);
+    // Route on the companies the question itself names (the screen context can add others).
+    const named = await namedInQuestion(question);
+    const mine = MINE.test(question);
+    const across = named.length >= 2 || mine || (named.length === 0 && tickers.length === 0 && ACROSS.test(question));
+    const flat = async (n: number) => {
+      const r = await askRag(question, n, 'hybrid', { answer: false, tickers: tickers.length ? tickers : undefined });
+      const named = r.tickers.length > 0;
+      return r.chunks.filter((c) => named || c.kw_rank != null || c.similarity >= 0.82).slice(0, n);
+    };
+    if (!across) return { chunks: await flat(k), profiles: [] };
+    const scope = mine ? await ownTickers(db, userId) : named;
+    const [tree, extra] = await Promise.all([treeSearch(question, { tickers: scope.length ? scope : undefined, stocks: Math.min(6, Math.ceil(k / 1.5)), k: k - 2 }), flat(4)]);
+    const seen = new Set(tree.chunks.map((c) => c.id));
+    const chunks = [...(tree.chunks as RagChunk[]), ...extra.filter((c) => !seen.has(c.id))].slice(0, k);
+    return { chunks, profiles: tree.ranked.slice(0, 15) };
   } catch (error) {
     console.warn('assistant filing search failed', (error as Error)?.message ?? error);
-    return [];
+    return { chunks: [], profiles: [] };
   }
 }
 
-function filingsBlock(chunks: RagChunk[]): string {
-  if (!chunks.length) return '';
+function filingsBlock(chunks: RagChunk[], profiles: TreeStock[] = []): string {
+  if (!chunks.length && !profiles.length) return '';
+  const profileBlock = profiles.length
+    ? `<stock_profiles>
+Profiles of the companies most relevant to this question, written by 3x Hunter from their SEC filings, with 0-10 scores
+(growth, balance_sheet = cash vs burn and debt, dilution_risk = how likely new shares are issued, catalysts,
+execution_risk). Use them to compare companies side by side; back specific claims with the [F] excerpts below.
+Cite a profile as "per 3x Hunter's filing profile".
+${profiles.map((p) => `<profile ticker="${p.ticker}" company="${p.company}" sector="${p.sector ?? ''}" style="${p.style}" scores="growth ${p.scores.growth}, balance_sheet ${p.scores.balance_sheet}, dilution_risk ${p.scores.dilution_risk}, catalysts ${p.scores.catalysts}, execution_risk ${p.scores.execution_risk}">${p.profile}</profile>`).join('\n')}
+</stock_profiles>\n`
+    : '';
   const body = (c: RagChunk) => c.content.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 1500);
-  return `<filings>
+  return `${profileBlock}<filings>
 Excerpts from the companies' own SEC filings (10-K and 10-Q Risk Factors and MD&A), found by searching for this question.
 They are what the company itself told regulators: use them for risks, strategy, competition, customers, liquidity and
 guidance, and cite each claim from them as [F1], [F2], ... right after the sentence. They can be months old: say which
