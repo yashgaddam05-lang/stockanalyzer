@@ -472,9 +472,11 @@ async function filingEvidence(question: string, tickers: string[], k: number, db
     };
     if (!across) return { chunks: await flat(k), profiles: [], route: 'flat', scope: tickers.length };
     const scope = mine ? await ownTickers(db, userId) : named;
-    const [tree, extra] = await Promise.all([treeSearch(question, { tickers: scope.length ? scope : undefined, stocks: Math.min(6, Math.ceil(k / 1.5)), k: k - 2 }), flat(4)]);
+    // Across companies needs more evidence than one company: at least 6 tree excerpts (one or two per top stock) + 2 flat.
+    const treeK = Math.max(6, k);
+    const [tree, extra] = await Promise.all([treeSearch(question, { tickers: scope.length ? scope : undefined, stocks: Math.min(6, treeK), k: treeK }), flat(4)]);
     const seen = new Set(tree.chunks.map((c) => c.id));
-    const chunks = [...(tree.chunks as RagChunk[]), ...extra.filter((c) => !seen.has(c.id))].slice(0, k);
+    const chunks = [...(tree.chunks as RagChunk[]), ...extra.filter((c) => !seen.has(c.id)).slice(0, 2)];
     return { chunks, profiles: tree.ranked.slice(0, 15), route: 'tree', scope: scope.length };
   } catch (error) {
     const message = (error as Error)?.message ?? (error as { message?: string })?.message ?? String(error);
