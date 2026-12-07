@@ -46,11 +46,40 @@ export function ragAwsConfigured(): boolean {
   return Boolean(kbId() && (roleArn() || staticCreds()));
 }
 
+type Creds = { accessKeyId: string; secretAccessKey: string; sessionToken?: string; expiration?: Date };
+let creds: { value: Creds; until: number } | null = null;
+let credsPending: Promise<Creds> | null = null;
+/** One STS call per hour, shared by every signer and every parallel request (a burst of refreshes hit EBUSY on DNS). */
+function cachedRoleCredentials(): () => Promise<Creds> {
+  const provider = awsCredentialsProvider({ roleArn: roleArn()!, clientConfig: { region: region() } });
+  return async () => {
+    if (creds && Date.now() < creds.until) return creds.value;
+    credsPending ??= withRetry(() => provider() as Promise<Creds>).finally(() => (credsPending = null));
+    const value = await credsPending;
+    creds = { value, until: (value.expiration?.getTime() ?? Date.now() + 3_600_000) - 300_000 };
+    return value;
+  };
+}
+
+/** Retries network-level failures (DNS EBUSY/EAI_AGAIN, resets) and 5xx/429 with backoff. */
+async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const out = await fn();
+      if (out instanceof Response && (out.status >= 500 || out.status === 429) && attempt < tries) throw new Error(`HTTP ${out.status}`);
+      return out;
+    } catch (e) {
+      if (attempt >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+    }
+  }
+}
+
 const signers = new Map<string, SignatureV4>();
 function signer(service: string): SignatureV4 {
   let s = signers.get(service);
   if (!s) {
-    const credentials = staticCreds() ?? awsCredentialsProvider({ roleArn: roleArn()!, clientConfig: { region: region() } });
+    const credentials = staticCreds() ?? cachedRoleCredentials();
     s = new SignatureV4({ service, region: region(), credentials, sha256: Sha256 });
     signers.set(service, s);
   }
@@ -294,8 +323,10 @@ export async function s3(method: 'GET' | 'PUT' | 'DELETE', key: string, body?: s
   const path = '/' + key.split('/').map(encodeURIComponent).join('/');
   const headers: Record<string, string> = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
   if (body !== undefined) headers['content-type'] = key.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8';
-  const signed = await signer('s3').sign({ method, protocol: 'https:', hostname: host, path, headers: { host, ...headers }, body });
-  const res = await fetch(`https://${host}${path}`, { method, headers: signed.headers as Record<string, string>, body });
+  const res = await withRetry(async () => {
+    const signed = await signer('s3').sign({ method, protocol: 'https:', hostname: host, path, headers: { host, ...headers }, body });
+    return fetch(`https://${host}${path}`, { method, headers: signed.headers as Record<string, string>, body });
+  });
   if (method === 'GET') return res;
   // Always drain the body: an unread response keeps its socket open, and thousands of PUTs then hit EMFILE.
   const text = await res.text();
@@ -366,9 +397,9 @@ export async function syncRagToAws(opts: { deadlineMs?: number; maxDocs?: number
     const { data, error } = await supabaseAdmin.from('rag_chunks').select('id, ord, section, content').eq('doc_id', doc.id).order('ord');
     if (error) throw error;
     const rows = (data ?? []) as { id: number; ord: number; section: string | null; content: string }[];
-    for (let i = 0; i < rows.length; i += 16) {
+    for (let i = 0; i < rows.length; i += 8) {
       await Promise.all(
-        rows.slice(i, i + 16).flatMap((c) => [
+        rows.slice(i, i + 8).flatMap((c) => [
           s3('PUT', `chunks/${c.id}.txt`, c.content),
           s3(
             'PUT',
