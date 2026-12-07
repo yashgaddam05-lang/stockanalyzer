@@ -295,7 +295,16 @@ export async function s3(method: 'GET' | 'PUT' | 'DELETE', key: string, body?: s
   const headers: Record<string, string> = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
   if (body !== undefined) headers['content-type'] = key.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8';
   const signed = await signer('s3').sign({ method, protocol: 'https:', hostname: host, path, headers: { host, ...headers }, body });
-  return fetch(`https://${host}${path}`, { method, headers: signed.headers as Record<string, string>, body });
+  const res = await fetch(`https://${host}${path}`, { method, headers: signed.headers as Record<string, string>, body });
+  if (method === 'GET') return res;
+  // Always drain the body: an unread response keeps its socket open, and thousands of PUTs then hit EMFILE.
+  const text = await res.text();
+  return new Response(res.status === 204 || !text ? null : text, { status: res.status });
+}
+
+async function saveManifest(manifest: Record<string, number[]>): Promise<void> {
+  const put = await s3('PUT', MANIFEST, JSON.stringify(manifest));
+  if (!put.ok) throw new Error(`S3 manifest PUT ${put.status}`);
 }
 
 /** Bedrock metadata values must be string/number/boolean; empty strings are dropped. */
@@ -386,9 +395,9 @@ export async function syncRagToAws(opts: { deadlineMs?: number; maxDocs?: number
     manifest[String(doc.id)] = rows.map((r) => r.id);
     exportedDocs++;
     exportedChunks += rows.length;
+    if (exportedDocs % 5 === 0) await saveManifest(manifest); // progress survives a timeout or crash
   }
-  const put = await s3('PUT', MANIFEST, JSON.stringify(manifest));
-  if (!put.ok) throw new Error(`S3 manifest PUT ${put.status}`);
+  await saveManifest(manifest);
   log.push(`exported ${exportedDocs} docs (${exportedChunks} chunks), removed ${deletedDocs}`);
 
   let ingestionJobId: string | null = null;
