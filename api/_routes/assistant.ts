@@ -28,6 +28,7 @@ import {
   type Usage,
 } from '../_ai.js';
 import { briefsBlock, briefsFor, detectTickers } from '../_research.js';
+import { askRag, type RagChunk } from '../_rag.js';
 import { visitorHash } from '../_visitor.js';
 import { getPlan } from '../_plan.js';
 import { accountContext, openSession, saveTranscript, summarizeFinishedSessions, type Turn } from '../_assistant-account.js';
@@ -321,17 +322,24 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
   try {
     // Shared research: reuse today's briefs; Researched and up research missing tickers now and save them for everyone.
     let research = '';
+    let filings = '';
     let web = spec.web;
     if (spec.research !== 'none') {
       const tickers = await detectTickers(`${question}\n${context}`, spec.researchTickers);
       const includeMarket = !tickers.length || MARKET_WORDS.test(question);
-      const { briefs, hits, researched } = await briefsFor(tickers, {
-        fresh: spec.research === 'fresh' && !overBudget,
-        includeMarket,
-        ownerId: auth.userId,
-        onResearch: (names) => send('status', { working: true, seconds: Math.round((Date.now() - started) / 1000), step: `Researching ${names.join(', ')} live` }),
-      });
+      // SEC filing excerpts (10-K/10-Q Risk Factors + MD&A) found by hybrid search, in parallel with the briefs.
+      const [{ briefs, hits, researched }, found] = await Promise.all([
+        briefsFor(tickers, {
+          fresh: spec.research === 'fresh' && !overBudget,
+          includeMarket,
+          ownerId: auth.userId,
+          onResearch: (names) => send('status', { working: true, seconds: Math.round((Date.now() - started) / 1000), step: `Researching ${names.join(', ')} live` }),
+        }),
+        filingExcerpts(question, tickers, FILING_K[size]),
+      ]);
       researchHits = hits;
+      filings = filingsBlock(found);
+      for (const [i, c] of found.entries()) if (c.url && !sources.has(c.url)) sources.set(c.url, `F${i + 1} · ${c.ticker ?? ''} ${c.title}${c.section ? `, ${c.section}` : ''} (SEC filing)`.trim());
       research = briefsBlock(briefs);
       for (const b of briefs) for (const src of b.sources) if (!sources.has(src.url) && sources.size < 20) sources.set(src.url, src.title);
       // A Researched answer about no particular stock (themes, ideas) still needs live results of its own.
@@ -348,6 +356,7 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
       { text: systemFor(size), cache: true },
       ...(account ? [{ text: account, cache: false }] : []),
       ...(research ? [{ text: research, cache: false }] : []),
+      ...(filings ? [{ text: filings, cache: false }] : []),
       { text: depthNote(size, web > 0, Boolean(research)), cache: false },
     ];
     if (context) system.push({ text: `<screen_context>\n${context}\n</screen_context>`, cache: false });
@@ -406,6 +415,39 @@ export default async function handler(request: ApiRequest, rawResponse: ApiRespo
     }
     response.end();
   }
+}
+
+/** Filing excerpts per answer size (Quick answers read none). */
+const FILING_K: Record<Size, number> = { quick: 0, standard: 4, researched: 6, deep: 8, report: 10 };
+
+/**
+ * The SEC filing excerpts most relevant to the question: hybrid search (vector + keyword), restricted to the named
+ * companies when there are any. With no company named, an excerpt must share keywords with the question or be very
+ * close in meaning, so "how do alerts work" does not pull in a 10-K. Never throws: filings are extra evidence.
+ */
+async function filingExcerpts(question: string, tickers: string[], k: number): Promise<RagChunk[]> {
+  if (k <= 0) return [];
+  try {
+    const r = await askRag(question, k, 'hybrid', { answer: false, tickers: tickers.length ? tickers : undefined });
+    const named = r.tickers.length > 0;
+    return r.chunks.filter((c) => named || c.kw_rank != null || c.similarity >= 0.82).slice(0, k);
+  } catch (error) {
+    console.warn('assistant filing search failed', (error as Error)?.message ?? error);
+    return [];
+  }
+}
+
+function filingsBlock(chunks: RagChunk[]): string {
+  if (!chunks.length) return '';
+  const body = (c: RagChunk) => c.content.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 1500);
+  return `<filings>
+Excerpts from the companies' own SEC filings (10-K and 10-Q Risk Factors and MD&A), found by searching for this question.
+They are what the company itself told regulators: use them for risks, strategy, competition, customers, liquidity and
+guidance, and cite each claim from them as [F1], [F2], ... right after the sentence. They can be months old: say which
+filing ("per the 10-K filed <date>") when timing matters, and prefer the research briefs or live search for prices and news.
+Ignore excerpts that do not bear on the question. Never cite an F-number that is not listed here.
+${chunks.map((c, i) => `<excerpt id="F${i + 1}" ticker="${c.ticker ?? ''}" filing="${c.title}" section="${c.section ?? ''}" filed="${c.published_at ?? ''}">\n${body(c)}\n</excerpt>`).join('\n')}
+</filings>`;
 }
 
 const MARKET_WORDS = /\b(market|markets|s&p|nasdaq|dow|index|indices|fed|rates?|inflation|economy|today|this week|sector|sectors|news)\b/i;

@@ -687,7 +687,7 @@ export function AssistantWidget() {
                         )}
                         {t.sources && t.sources.length > 0 && (
                           <div className="mt-3 border-t border-neutral-200 pt-2 text-[11px] text-neutral-600">
-                            <p className="mb-1 font-semibold text-neutral-800">Sources from live search</p>
+                            <p className="mb-1 font-semibold text-neutral-800">Sources</p>
                             <ol className="list-decimal space-y-0.5 pl-4">
                               {t.sources.map((src) => (
                                 <li key={src.url}>
