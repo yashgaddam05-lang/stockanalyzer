@@ -63,6 +63,8 @@ export type ChatRequest = {
   signal?: AbortSignal;
   /** Run on the free models (set internally on fallback, or by a caller continuing after a mid-answer failure). */
   free?: boolean;
+  /** Never fall back to the free models: measurements (the RAG eval) must fail loudly rather than grade another model. */
+  noFree?: boolean;
   /** Models to try in order, overriding the tier default (answer sizes pick their own). */
   models?: string[];
   /** Real tokens and cost of this call, as reported by OpenRouter. */
@@ -297,7 +299,7 @@ export async function completeChat(req: ChatRequest): Promise<string> {
   try {
     response = await post(req, false);
   } catch (error) {
-    if (req.free || !shouldUseFree(error)) throw error;
+    if (req.free || req.noFree || !shouldUseFree(error)) throw error;
     response = await post({ ...req, free: true }, false);
   }
   const json = (await response.json()) as { model?: string; usage?: RawUsage; error?: { message?: string; code?: number }; choices?: { error?: { message?: string; code?: number }; finish_reason?: string | null; native_finish_reason?: string | null; message?: { content?: string | null } }[] };

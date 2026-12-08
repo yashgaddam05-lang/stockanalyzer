@@ -387,6 +387,7 @@ async function rerank(question: string, candidates: RagChunk[], onUsage: (u: Usa
     .join('\n\n');
   const reply = await completeChat({
     tier: 'member',
+    noFree: true, // a failed rerank keeps hybrid order, better than a free model's scores
     models: RERANK_MODELS,
     system: [{ text: RERANK_SYSTEM }],
     messages: [{ role: 'user', content: `Question: ${question}\n\nPassages:\n${list}` }],

@@ -116,7 +116,7 @@ Reply with JSON only:
 type Draft = { question: string; answerable: boolean; expected_answer?: string; key_facts?: string[]; proof?: number[] };
 
 async function draftFrom(prompt: string, system: string, onUsage: (u: Usage) => void): Promise<Draft | null> {
-  const reply = await completeChat({ tier: 'member', models: BUILD_MODELS, system: [{ text: system }], messages: [{ role: 'user', content: prompt }], maxTokens: 1200, effort: 'low', onUsage });
+  const reply = await completeChat({ tier: 'member', noFree: true, models: BUILD_MODELS, system: [{ text: system }], messages: [{ role: 'user', content: prompt }], maxTokens: 1200, effort: 'low', onUsage });
   return json<Draft>(reply);
 }
 
@@ -276,7 +276,7 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     const t1 = Date.now();
     const block = filingsBlock(ev.chunks, ev.profiles);
     const ask = (models: string[], maxTokens: number) => completeChat({
-      tier: 'member', models, system: [{ text: ANSWER_SYSTEM }],
+      tier: 'member', noFree: true, models, system: [{ text: ANSWER_SYSTEM }],
       messages: [{ role: 'user', content: `${block || '<filings>(no excerpts found)</filings>'}\n\nQuestion: ${g.question}` }],
       maxTokens, effort: 'low', onUsage: (u) => (answerUsage = addUsage(answerUsage, u)),
     });
@@ -292,7 +292,7 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     // Run 3 marked profile-cited claims unsupported because the judge never saw the profiles the answer model had.
     const profiles = ev.profiles.map((p) => `[profile ${p.ticker}] ${p.company} | growth ${p.scores.growth}, balance_sheet ${p.scores.balance_sheet}, dilution_risk ${p.scores.dilution_risk}, catalysts ${p.scores.catalysts}, execution_risk ${p.scores.execution_risk}\n${p.profile}`).join('\n');
     const judge = () => completeChat({
-      tier: 'member', models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
+      tier: 'member', noFree: true, models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
       messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<profiles>\n${profiles || '(none)'}\n</profiles>\n<answer>\n${answer}\n</answer>` }],
       maxTokens: 1000, effort: 'low', onUsage: (u) => (judgeUsage = addUsage(judgeUsage, u)), // 500 cut 7 replies once profiles were added
     }).catch((e: unknown) => `judge call failed: ${(e as Error)?.message ?? String(e)}`);
