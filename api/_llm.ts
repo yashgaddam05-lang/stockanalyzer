@@ -300,10 +300,12 @@ export async function completeChat(req: ChatRequest): Promise<string> {
     if (req.free || !shouldUseFree(error)) throw error;
     response = await post({ ...req, free: true }, false);
   }
-  const json = (await response.json()) as { model?: string; usage?: RawUsage; error?: { message?: string; code?: number }; choices?: { error?: { message?: string; code?: number }; message?: { content?: string | null } }[] };
+  const json = (await response.json()) as { model?: string; usage?: RawUsage; error?: { message?: string; code?: number }; choices?: { error?: { message?: string; code?: number }; finish_reason?: string | null; native_finish_reason?: string | null; message?: { content?: string | null } }[] };
   // OpenRouter can answer 200 with an upstream error in the body; returning '' hid it (eval runs 5-7: empty judge replies).
   const upstream = json.error ?? json.choices?.[0]?.error;
   if (upstream) throw new LlmError(upstream.message ?? 'Model error', upstream.code ?? 502);
   req.onUsage?.(toUsage(json.model, json.usage));
-  return json.choices?.[0]?.message?.content?.trim() ?? '';
+  const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!text) console.warn('empty completion', json.model, json.choices?.[0]?.finish_reason, json.choices?.[0]?.native_finish_reason, JSON.stringify(json.usage ?? null));
+  return text;
 }
