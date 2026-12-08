@@ -242,10 +242,11 @@ export async function buildGolden(opts: { deadlineMs: number }): Promise<{ added
 
 // ---------------------------------------------------------------- eval runs
 
+// The filing rules (FILING_RULES) arrive inside the filings block exactly as the assistant gets them.
 const ANSWER_SYSTEM = `You are the 3x Hunter research assistant answering from SEC filing excerpts.
 Answer only from the <stock_profiles> and <filings> given. Cite every factual sentence with its excerpt id, like [F2].
-If the excerpts do not answer the question, reply starting with "Not in the filings:" and say what data would be needed.
-Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 120-300 words.`;
+When none of the excerpts bears on the question, start with "Not in the filings:" and say what data would be needed.
+Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 120-350 words.`;
 
 const JUDGE_PROMPT = `You grade an answer from a stock research app against a golden answer.
 You get the question, the expected answer, the key facts a correct answer must contain (may be empty), whether the
@@ -271,16 +272,20 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     const ev = await filingEvidence(g.question, [], EVAL_K, null, null);
     const t1 = Date.now();
     const block = filingsBlock(ev.chunks, ev.profiles);
-    const answer = await completeChat({
-      tier: 'member', models: ANSWER_MODELS, system: [{ text: ANSWER_SYSTEM }],
+    const ask = (models: string[], maxTokens: number) => completeChat({
+      tier: 'member', models, system: [{ text: ANSWER_SYSTEM }],
       messages: [{ role: 'user', content: `${block || '<filings>(no excerpts found)</filings>'}\n\nQuestion: ${g.question}` }],
-      maxTokens: 900, effort: 'low', onUsage: (u) => (answerUsage = u),
+      maxTokens, effort: 'low', onUsage: (u) => (answerUsage = addUsage(answerUsage, u)),
     });
+    // Four cross-company answers came back empty in the baseline (long evidence, output cut): retry once, larger.
+    let answer = (await ask(ANSWER_MODELS, 1500)).trim();
+    if (!answer) answer = (await ask(['anthropic/claude-sonnet-5.5'], 2500)).trim();
     const latency = Date.now() - t0;
     const ids = ev.chunks.map((c) => c.id);
     const proof = new Set(g.proof_chunk_ids.map(Number));
     const hit = g.kind === 'trap' ? null : ids.some((id) => proof.has(Number(id)));
-    const excerpts = ev.chunks.map((c, i) => `[F${i + 1}] ${c.ticker ?? ''} ${body(c)}`).join('\n');
+    // The judge sees each excerpt's filing and date, as the answer model does, so "per the 10-K filed <date>" is checkable.
+    const excerpts = ev.chunks.map((c, i) => `[F${i + 1}] ${c.ticker ?? ''} | ${c.title} | ${c.section ?? ''} | filed ${c.published_at ?? '?'}\n${body(c)}`).join('\n');
     const reply = await completeChat({
       tier: 'member', models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
       messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<answer>\n${answer}\n</answer>` }],

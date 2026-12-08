@@ -86,7 +86,7 @@ const RAW: [number, number, string, QRoute, QStatus, string][] = [
   [71, 5, 'Who are the top suppliers, and how concentrated is the supplier base?', 'filings', 'partial', '10-K Risk Factors (supplier concentration)'],
   [72, 5, 'Who are the top customers, and what percentage of revenue does each represent?', 'filings', 'partial', '10-K Risk Factors, MD&A (customer concentration)'],
   [73, 5, 'Which upstream companies (raw materials, components) benefit when this stock grows?', 'none', 'missing', 'supplier graph'],
-  [74, 5, 'Which downstream companies (distributors, retailers, end users) depend on it?', 'none', 'missing', 'customer graph'],
+  [74, 5, 'Which downstream companies (distributors, retailers, end users) depend on it?', 'filings', 'partial', '10-K customer concentration (named distributors); full graph missing'],
   [75, 5, "If this company's sales drop, which other stocks get hurt?", 'none', 'missing', 'relationship graph'],
   [76, 5, 'Is it dependent on a single country, factory, or port?', 'filings', 'partial', '10-K Risk Factors'],
   [77, 5, 'How do tariffs or trade restrictions affect it?', 'filings', 'have', '10-K Risk Factors'],
