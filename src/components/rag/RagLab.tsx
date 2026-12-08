@@ -9,6 +9,7 @@ import { VectorStrip, vectorScale } from './VectorStrip';
 import { VsCodeAccess } from './VsCodeAccess';
 import { AwsCompare } from './AwsCompare';
 import { TreePicks } from './TreePicks';
+import { EvalPanel } from './EvalPanel';
 
 const EXAMPLES = [
   'What does Apple say about its dependence on suppliers?',
@@ -104,6 +105,7 @@ export function RagLab() {
         ))}
       </dl>
       <VsCodeAccess />
+      <EvalPanel />
       <TreePicks admin />
       <AwsCompare />
       {log.length > 0 && (

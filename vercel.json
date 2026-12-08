@@ -85,6 +85,10 @@
       "schedule": "45 9 * * *"
     },
     {
+      "path": "/api/cron?job=rag-eval",
+      "schedule": "*/10 11-12 * * *"
+    },
+    {
       "path": "/api/cron?job=brokerage",
       "schedule": "45 21 * * *"
     }

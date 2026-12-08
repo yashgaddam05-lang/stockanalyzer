@@ -19,11 +19,12 @@ import { runSocial } from './_social.js';
 import { runRagIngest } from './_rag.js';
 import { ragAwsConfigured, syncRagToAws } from './_rag-aws.js';
 import { buildTree } from './_rag-tree.js';
+import { evalCron } from './_rag-eval.js';
 
-const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag', 'rag-aws', 'rag-tree'] as const;
+const JOBS = ['market', 'stocks', 'filings', 'smart-money', 'research', 'paper', 'paper-weekly', 'brokerage', 'vapi', 'social', 'rag', 'rag-aws', 'rag-tree', 'rag-eval'] as const;
 type CronJob = (typeof JOBS)[number];
 
-const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree'>, string> = {
+const EDGE_FUNCTIONS: Record<Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree' | 'rag-eval'>, string> = {
   market: 'refresh-market',
   filings: 'refresh-filings',
   'smart-money': 'refresh-smart-money',
@@ -51,7 +52,7 @@ function anonKey(): string | undefined {
 
 type EdgeOutcome = { ok: boolean; result: unknown };
 
-async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree'>): Promise<EdgeOutcome> {
+async function callEdgeFunction(job: Exclude<CronJob, 'stocks' | 'research' | 'paper' | 'paper-weekly' | 'brokerage' | 'vapi' | 'social' | 'rag' | 'rag-aws' | 'rag-tree' | 'rag-eval'>): Promise<EdgeOutcome> {
   const startedAt = new Date();
   const name = EDGE_FUNCTIONS[job];
   const controller = new AbortController();
@@ -148,6 +149,13 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       // Nightly, after 'rag': rewrite the stock profiles + section summaries of stocks that got a new filing.
       const result = await buildTree({ deadlineMs: 270_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
       response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), result });
+      return;
+    }
+    if (job === 'rag-eval') {
+      // Nightly golden-set eval (Phase 1): every 10 minutes 11:00-12:50 UTC, each call continues the open run or starts
+      // one when the last finished run is older than 20 hours. Scores and the gate land in rag_eval_runs.
+      const result = await evalCron({ deadlineMs: 270_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
+      response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), result: 'error' in result ? result : { runId: result.runId, note: result.note, remaining: result.remaining, gate: result.scores ? 'scored' : undefined } });
       return;
     }
     if (job === 'rag-aws') {

@@ -4,6 +4,7 @@ import { askRag, filingSignals, inspectChunk, ragStats, runRagIngest, type RagMo
 import { askAws, awsRagStatus, compareRag, syncRagToAws, type AwsMode } from '../_rag-aws.js';
 import { buildTree, portfolioFit, treeStatus, type Risk } from '../_rag-tree.js';
 import { getPlan } from '../_plan.js';
+import { buildGolden, evalOverview, evalResults, reviewGolden, startEval, stepEval } from '../_rag-eval.js';
 import { LEVELS, costOf, dailyLimitUsd, spentToday } from '../_ai.js';
 
 // GET  /api/rag                                         -> what is indexed (documents, chunks, latest)
@@ -21,6 +22,9 @@ import { LEVELS, costOf, dailyLimitUsd, spentToday } from '../_ai.js';
 // Admins only (signed in):
 // POST /api/rag { action: 'sync_aws' }                  -> export new Supabase chunks to S3 and start a Bedrock ingestion job
 // POST /api/rag { action: 'build_tree', tickers? }      -> write stock profiles + section summaries for stale stocks
+// POST /api/rag { action: 'golden_build' }            -> fill the golden set (70 single, 15 cross, 15 trap) as drafts
+// POST /api/rag { action: 'eval_start', label? } / { action: 'eval_step', run_id } -> run the golden set in batches
+// POST /api/rag { action: 'eval_overview' } / { action: 'eval_results', run_id } / { action: 'golden_review', id, status }
 // POST /api/rag { action: 'ingest' }                    -> index the next filings and any new research briefs
 // POST /api/rag { action: 'create_key', label }         -> new key for the VS Code MCP server; returned once, only its hash is kept
 // POST /api/rag { action: 'list_keys' } / { action: 'revoke_key', id }
@@ -229,6 +233,45 @@ export default async function handler(request: ApiRequest, response: ApiResponse
 
     if (who.via !== 'admin') {
       response.status(403).json({ error: 'A RAG key can search and read. Sign in as an admin for that.' });
+      return;
+    }
+    if (action === 'golden_build') {
+      response.status(200).json(await buildGolden({ deadlineMs: 240_000 }));
+      return;
+    }
+    if (action === 'eval_start') {
+      const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : undefined;
+      const runId = await startEval({ label, trigger: 'manual' });
+      response.status(200).json(await stepEval(runId, { deadlineMs: 240_000 }));
+      return;
+    }
+    if (action === 'eval_step') {
+      const runId = Number(body.run_id);
+      if (!Number.isInteger(runId) || runId < 1) {
+        response.status(400).json({ error: 'Give a run_id.' });
+        return;
+      }
+      response.status(200).json(await stepEval(runId, { deadlineMs: 240_000 }));
+      return;
+    }
+    if (action === 'eval_overview') {
+      response.status(200).json(await evalOverview());
+      return;
+    }
+    if (action === 'eval_results') {
+      const runId = Number(body.run_id);
+      response.status(200).json({ results: Number.isInteger(runId) && runId > 0 ? await evalResults(runId) : [] });
+      return;
+    }
+    if (action === 'golden_review') {
+      const id = Number(body.id);
+      const status = body.status === 'approved' || body.status === 'rejected' ? body.status : null;
+      if (!Number.isInteger(id) || !status) {
+        response.status(400).json({ error: 'Give an id and status approved or rejected.' });
+        return;
+      }
+      await reviewGolden(id, status);
+      response.status(200).json({ ok: true });
       return;
     }
     if (action === 'ingest') {

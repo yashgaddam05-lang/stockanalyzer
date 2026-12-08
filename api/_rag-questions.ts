@@ -1,0 +1,138 @@
+/**
+ * The 112 expert-trader questions (Phase 0 question map). Each says where its answer must come from today:
+ *   route 'filings' = SEC filing text (RAG), 'facts' = SQL tables, 'both', or 'none' (no data collected yet).
+ *   status 'have' = answerable now, 'partial' = some of it, 'missing' = needs a new source.
+ * The golden set is drawn from these: filings/both questions become graded items, 'none' ones become traps whose
+ * right answer is "not in the data". Keep ids stable: golden items and eval results point at them.
+ */
+export type QRoute = 'filings' | 'facts' | 'both' | 'none';
+export type QStatus = 'have' | 'partial' | 'missing';
+export type TraderQuestion = { id: number; theme: string; q: string; route: QRoute; status: QStatus; sources: string };
+
+const T = ['Leadership and governance', 'Positive and negative signals', 'Downturn and risk resilience', 'Competition and peers', 'Earnings and fundamentals', 'Supply chain and ecosystem', 'News, macro and regulation', 'Social sentiment', 'Valuation, timing and position'];
+
+// [id, theme index, question, route, status, sources]
+const RAW: [number, number, string, QRoute, QStatus, string][] = [
+  [1, 0, 'Who is the CEO, and what is their track record at this and previous companies?', 'none', 'missing', 'DEF 14A proxy (not ingested)'],
+  [2, 0, 'How long has the CEO been in the role, and is there a succession plan?', 'none', 'missing', 'DEF 14A proxy (not ingested)'],
+  [3, 0, 'Has the CEO or CFO changed in the last 24 months, and why?', 'facts', 'partial', 'sec_filings 8-K index; 8-K item 5.02 text not ingested'],
+  [4, 0, 'How much stock does management own, and are they buying or selling?', 'facts', 'partial', 'insider_transactions (buying/selling); ownership % needs DEF 14A'],
+  [5, 0, 'Are there recent insider transactions (Form 4), and are they planned (10b5-1) or discretionary?', 'facts', 'partial', 'insider_transactions; 10b5-1 flag not parsed'],
+  [6, 0, 'How is executive pay structured, and does it reward long-term value or short-term stock pops?', 'none', 'missing', 'DEF 14A compensation section'],
+  [7, 0, 'Is the CEO also the board chair, and how independent is the board?', 'none', 'missing', 'DEF 14A'],
+  [8, 0, 'Are there founder-control or dual-class share structures?', 'filings', 'partial', '10-K Risk Factors'],
+  [9, 0, 'Has management hit past guidance, or do they often miss and revise it?', 'none', 'missing', 'guidance history, earnings transcripts'],
+  [10, 0, 'Are there any lawsuits, SEC probes, or ethics controversies involving executives?', 'filings', 'partial', '10-K Risk Factors; Legal Proceedings not ingested'],
+  [11, 0, 'What do employees say about leadership (Glassdoor, Blind, LinkedIn)?', 'none', 'missing', 'employee review data'],
+  [12, 0, 'Is there senior-level turnover, such as VPs and engineering heads leaving?', 'none', 'missing', '8-K text, news'],
+  [13, 0, 'Is the CEO tied to other companies, such as cross-board seats or side ventures?', 'none', 'missing', 'DEF 14A, relationship graph'],
+  [14, 0, "Does the CEO's public persona (tweets, interviews) move the stock?", 'none', 'missing', 'social data'],
+  [15, 0, 'Do activist investors hold a stake or want board seats?', 'facts', 'partial', 'sec_filings 13D index; intent text not ingested'],
+  [16, 1, 'What are the current technical signals (moving averages, RSI, MACD, volume trend)?', 'facts', 'have', 'price_daily'],
+  [17, 1, 'Is the stock near a 52-week high or low, and what are the key support and resistance levels?', 'facts', 'have', 'stocks 52-week range, price_daily'],
+  [18, 1, 'Is revenue growth accelerating or decelerating over the last 8 quarters?', 'both', 'partial', 'stocks revenue_growth_yoy; 10-K/10-Q MD&A; no quarterly table'],
+  [19, 1, 'Are margins (gross, operating, net) expanding or shrinking?', 'both', 'partial', 'stocks margins (current only); MD&A'],
+  [20, 1, 'How have analyst ratings and price targets changed in the last 90 days?', 'facts', 'partial', 'stocks targets (current only, no history)'],
+  [21, 1, 'Are earnings estimates being revised up or down?', 'none', 'missing', 'estimate revisions feed'],
+  [22, 1, 'What is the unusual options activity (large call or put sweeps)?', 'none', 'missing', 'options flow feed'],
+  [23, 1, 'What is the short interest, and how many days to cover?', 'none', 'missing', 'short interest feed'],
+  [24, 1, 'Are institutions (funds, 13F filers) accumulating or reducing positions?', 'facts', 'have', 'smart_money_signals, smart_money_holdings'],
+  [25, 1, 'Is there a new product, contract, or catalyst coming in the next 6 months?', 'both', 'have', 'catalysts; 10-K MD&A'],
+  [26, 1, "How does the stock's momentum compare with its sector and the S&P 500?", 'facts', 'have', 'price_daily, stocks momentum_score'],
+  [27, 1, 'Is the stock being added to or removed from a major index?', 'facts', 'partial', 'stocks in_sp500 (no change events)'],
+  [28, 1, "What does the app's own score or rating say, and what inputs drive it?", 'facts', 'have', 'stocks, score_history dimension_scores'],
+  [29, 1, 'Is the stock a buyback or dividend-growth story?', 'filings', 'partial', '10-K MD&A liquidity and capital return'],
+  [30, 1, 'What are the red flags: rising debt, falling cash flow, or accounting changes?', 'both', 'partial', 'stocks debt_to_equity, cash_runway_months; Risk Factors, MD&A'],
+  [31, 2, 'How did this stock perform in 2008, 2020, and 2022 compared with the market?', 'facts', 'partial', 'price_daily (history depth varies)'],
+  [32, 2, 'What is its beta, and what is its maximum historical drawdown?', 'facts', 'have', 'stocks beta, price_daily'],
+  [33, 2, 'How much cash and how much debt does the company have, and when does the debt mature?', 'both', 'partial', 'stocks debt_to_equity; MD&A liquidity (maturity notes not ingested)'],
+  [34, 2, 'Can it cover its interest payments (interest coverage ratio)?', 'none', 'missing', 'income statement table'],
+  [35, 2, 'How many months of cash does it have if revenue dropped 30%?', 'both', 'partial', 'stocks cash_runway_months; MD&A liquidity'],
+  [36, 2, 'Is demand for its products cyclical or defensive?', 'filings', 'have', '10-K Risk Factors, MD&A'],
+  [37, 2, 'How sensitive is it to interest rate changes?', 'filings', 'have', '10-K Risk Factors (market risk)'],
+  [38, 2, 'How exposed is it to inflation in input costs, and can it pass those costs to customers?', 'filings', 'have', '10-K Risk Factors, MD&A'],
+  [39, 2, 'How would a recession change earnings estimates?', 'none', 'missing', 'estimates feed'],
+  [40, 2, 'What is its exposure to currency swings?', 'filings', 'have', '10-K Risk Factors'],
+  [41, 2, 'Does it have pricing power?', 'filings', 'partial', '10-K Risk Factors, MD&A'],
+  [42, 2, 'What is the dividend payout ratio, and is the dividend safe in a downturn?', 'none', 'missing', 'dividend data'],
+  [43, 2, 'What would a stress test of my portfolio show if this stock fell 40%?', 'facts', 'partial', 'positions, price_daily'],
+  [44, 2, 'How correlated is this stock with the rest of my holdings?', 'facts', 'have', 'positions, price_daily'],
+  [45, 2, 'What is the worst one-day move in the last five years, and what caused it?', 'facts', 'partial', 'price_daily (cause needs news)'],
+  [46, 3, 'Who are the top 5 direct competitors?', 'filings', 'partial', '10-K Risk Factors (Item 1 Business not ingested)'],
+  [47, 3, 'How does it compare with peers on valuation (P/E, PEG, EV/EBITDA, P/S)?', 'facts', 'partial', 'stocks forward_pe, peg_ratio, price_to_sales (no EV/EBITDA)'],
+  [48, 3, 'What is its market share, and is it growing or shrinking?', 'none', 'missing', 'market share data'],
+  [49, 3, 'What is its competitive moat (brand, patents, network effects, switching costs)?', 'filings', 'partial', '10-K Risk Factors, MD&A'],
+  [50, 3, 'Are there new startups or private companies threatening it?', 'filings', 'partial', '10-K Risk Factors'],
+  [51, 3, 'Are there any big tech or foreign competitors entering its market?', 'filings', 'partial', '10-K Risk Factors'],
+  [52, 3, 'Who is winning on pricing, innovation, and customer satisfaction?', 'none', 'missing', 'customer data'],
+  [53, 3, "How do peers' recent earnings affect this stock?", 'none', 'missing', 'earnings events across peers'],
+  [54, 3, 'Is the stock cheap or expensive compared with its own 5-year average?', 'none', 'missing', 'valuation history'],
+  [55, 3, 'Which competitor is the better buy right now, and why?', 'both', 'partial', 'stocks, tree profiles, filings'],
+  [56, 4, 'When is the next earnings date, and what is the expected move implied by options?', 'facts', 'partial', 'catalysts earnings dates; implied move missing'],
+  [57, 4, 'What do analysts expect for EPS and revenue, and what is the whisper number?', 'none', 'missing', 'estimates feed'],
+  [58, 4, "What is the company's history of beating or missing estimates?", 'none', 'missing', 'earnings history feed'],
+  [59, 4, 'How does the stock typically move after earnings?', 'facts', 'partial', 'price_daily + catalysts earnings dates'],
+  [60, 4, 'What did management say on the last earnings call, and did the tone shift?', 'none', 'missing', 'earnings call transcripts'],
+  [61, 4, 'Did guidance get raised, held, or cut?', 'filings', 'partial', '10-Q MD&A, 8-K (not ingested)'],
+  [62, 4, 'Which segments drove growth, and which dragged?', 'filings', 'have', '10-K/10-Q MD&A'],
+  [63, 4, 'Is free cash flow growing faster than net income?', 'none', 'missing', 'cash flow statement table'],
+  [64, 4, 'Are there one-time items inflating or hurting results?', 'filings', 'have', '10-K/10-Q MD&A'],
+  [65, 4, 'What are the key metrics for this industry (same-store sales, ARR, churn, and so on)?', 'filings', 'partial', 'MD&A key metrics'],
+  [66, 4, 'How large are receivables and inventory relative to sales, and are they rising unusually?', 'none', 'missing', 'balance sheet table'],
+  [67, 4, 'How much dilution is coming from stock compensation or convertible debt?', 'both', 'partial', 'Risk Factors, MD&A; sec_filings 424B/S-3 index'],
+  [68, 4, 'What is return on invested capital versus its cost of capital?', 'none', 'missing', 'financial statements'],
+  [69, 4, 'What are the biggest risk factors listed in the latest 10-K or 10-Q?', 'filings', 'have', '10-K/10-Q Risk Factors'],
+  [70, 4, 'What is the probability of an earnings surprise, based on the pattern of revisions?', 'none', 'missing', 'estimates feed'],
+  [71, 5, 'Who are the top suppliers, and how concentrated is the supplier base?', 'filings', 'partial', '10-K Risk Factors (supplier concentration)'],
+  [72, 5, 'Who are the top customers, and what percentage of revenue does each represent?', 'filings', 'partial', '10-K Risk Factors, MD&A (customer concentration)'],
+  [73, 5, 'Which upstream companies (raw materials, components) benefit when this stock grows?', 'none', 'missing', 'supplier graph'],
+  [74, 5, 'Which downstream companies (distributors, retailers, end users) depend on it?', 'none', 'missing', 'customer graph'],
+  [75, 5, "If this company's sales drop, which other stocks get hurt?", 'none', 'missing', 'relationship graph'],
+  [76, 5, 'Is it dependent on a single country, factory, or port?', 'filings', 'partial', '10-K Risk Factors'],
+  [77, 5, 'How do tariffs or trade restrictions affect it?', 'filings', 'have', '10-K Risk Factors'],
+  [78, 5, 'Who are its strategic partners, and are there joint ventures or exclusive deals?', 'filings', 'partial', '10-K MD&A, Risk Factors'],
+  [79, 5, 'Does it hold stakes in other public companies, or do others hold stakes in it?', 'facts', 'partial', 'sec_filings 13D/13G index, smart_money_holdings'],
+  [80, 5, 'Which related stocks tend to move together with it (sympathy plays)?', 'facts', 'partial', 'price_daily correlations'],
+  [81, 5, 'What happens to this stock when a key supplier or customer reports earnings?', 'none', 'missing', 'relationship graph + earnings events'],
+  [82, 5, 'Are there shipping, energy, or commodity price effects on its costs?', 'filings', 'partial', '10-K Risk Factors'],
+  [83, 5, 'Which industries does it support, and how are those industries doing?', 'none', 'missing', 'industry data'],
+  [84, 5, "Show me a map of the company's connections: suppliers, customers, competitors, and investors.", 'none', 'missing', 'relationship graph'],
+  [85, 6, 'What are the top news stories about this company in the last 24 hours, and are they positive or negative?', 'none', 'missing', 'news feed (research briefs are partial)'],
+  [86, 6, 'Is any news about mergers, acquisitions, spin-offs, or takeover rumors?', 'none', 'missing', 'news feed, 8-K'],
+  [87, 6, 'Are there pending regulatory decisions, such as FDA, FTC, or antitrust?', 'both', 'partial', 'catalysts (FDA dates); Risk Factors'],
+  [88, 6, 'How do upcoming Fed decisions, CPI, or jobs reports affect this sector?', 'facts', 'partial', 'market_regime_snapshots'],
+  [89, 6, 'Are there new laws, subsidies, or tax changes that help or hurt it?', 'filings', 'partial', '10-K Risk Factors'],
+  [90, 6, 'Is geopolitical risk (wars, sanctions, elections) relevant to it?', 'filings', 'have', '10-K Risk Factors'],
+  [91, 6, 'Are there pending lawsuits and what are the potential costs?', 'filings', 'partial', 'Risk Factors; Legal Proceedings not ingested'],
+  [92, 6, 'Are there any recalls, data breaches, or safety issues?', 'none', 'missing', 'news feed'],
+  [93, 6, 'How does the app separate genuine news from rumors or press-release hype?', 'none', 'missing', 'news credibility scoring'],
+  [94, 7, 'What is the sentiment on Reddit (r/wallstreetbets, r/stocks, r/investing) over the past 7 days?', 'none', 'missing', 'social feed'],
+  [95, 7, 'Is mention volume on X (Twitter), StockTwits, and TikTok spiking abnormally?', 'none', 'missing', 'social feed'],
+  [96, 7, 'Are the loudest voices credible analysts, or anonymous accounts with possible pump-and-dump motives?', 'none', 'missing', 'social feed + credibility'],
+  [97, 7, 'Is there a short-squeeze narrative, and do the short interest and borrow rate support it?', 'none', 'missing', 'short interest, borrow rate'],
+  [98, 7, 'Is retail ownership rising (for example, through Robinhood holdings data)?', 'none', 'missing', 'retail ownership data'],
+  [99, 7, 'Are bots or coordinated campaigns inflating the buzz?', 'none', 'missing', 'social feed'],
+  [100, 7, 'Historically, has social hype for this stock led to lasting gains or quick reversals?', 'none', 'missing', 'social history'],
+  [101, 7, 'What are influencers or well-known investors saying, and what is their track record?', 'facts', 'partial', 'smart_money (13F managers only)'],
+  [102, 7, 'How does sentiment compare with price action? Is there divergence?', 'none', 'missing', 'social feed'],
+  [103, 7, 'Is Google search interest in the stock or its products rising?', 'none', 'missing', 'search trends'],
+  [104, 8, 'Is the stock overvalued or undervalued by a discounted cash flow model, and what assumptions does it use?', 'none', 'missing', 'cash flow statements'],
+  [105, 8, 'What is a realistic bull, base, and bear case price in 12 months?', 'facts', 'partial', 'stocks target_high/low/mean'],
+  [106, 8, 'What is the best entry point, and where should my stop-loss go?', 'facts', 'partial', 'price_daily levels'],
+  [107, 8, 'How big should this position be given my risk tolerance?', 'facts', 'partial', 'user_preferences risk, positions'],
+  [108, 8, 'What is the dividend yield and ex-dividend date?', 'none', 'missing', 'dividend data'],
+  [109, 8, 'What are the tax implications of selling now versus holding longer?', 'facts', 'partial', 'positions opened_at, cost_basis'],
+  [110, 8, 'How liquid is the stock (average volume, bid-ask spread)?', 'facts', 'partial', 'stocks avg_volume (no spread)'],
+  [111, 8, 'What would make me wrong, and what signals would tell me to exit?', 'filings', 'partial', '10-K Risk Factors'],
+  [112, 8, 'Which similar stocks, ETFs, or options strategies could give me the same exposure with less risk?', 'none', 'missing', 'ETF holdings, options data'],
+];
+
+export const TRADER_QUESTIONS: TraderQuestion[] = RAW.map(([id, t, q, route, status, sources]) => ({ id, theme: T[t], q, route, status, sources }));
+
+/** Coverage per theme: how many questions are answerable now, partly, or not at all. */
+export function questionCoverage(): { theme: string; have: number; partial: number; missing: number }[] {
+  return T.map((theme) => {
+    const qs = TRADER_QUESTIONS.filter((q) => q.theme === theme);
+    return { theme, have: qs.filter((q) => q.status === 'have').length, partial: qs.filter((q) => q.status === 'partial').length, missing: qs.filter((q) => q.status === 'missing').length };
+  });
+}

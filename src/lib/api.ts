@@ -825,6 +825,35 @@ export function buildRagTree(): Promise<{ built: string[]; failed: string[]; rem
   return request('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'build_tree' }) });
 }
 
+/** Phase 1 evaluation: golden set + scored runs (admin). */
+export type RagEvalScores = {
+  n: number; errors: number; hit: number | null; correct: number | null; faithful: number | null; trap: number | null;
+  false_refusal: number | null; p50_ms: number | null; p95_ms: number | null; cost: number | null;
+  by_kind: Record<string, { n: number; hit: number | null; correct: number | null; faithful: number | null }>;
+  by_theme: Record<string, { n: number; correct: number | null }>;
+};
+export type RagEvalGate = { pass: boolean; misses: string[]; regressions: string[] };
+export type RagEvalRun = {
+  id: number; label: string | null; trigger: string; git_sha: string | null; status: 'running' | 'done' | 'failed'; total: number;
+  scores: RagEvalScores | null; gate: RagEvalGate | null; cost_usd: number; started_at: string; finished_at: string | null;
+};
+export type RagEvalTargets = { hit: number; faithful: number; correct: number; trap: number; p95_ms: number; cost: number };
+export type RagEvalOverview = { runs: RagEvalRun[]; golden: Record<string, Record<string, number>>; targets: RagEvalTargets };
+export type RagEvalResult = {
+  golden_id: number; route: string | null; hit: boolean | null; correct: number | null; faithful: number | null; facts_found: number | null;
+  refused: boolean | null; unsupported: string[]; latency_ms: number | null; cost_usd: number | null; error: string | null; answer: string | null;
+  rag_golden: { question: string; kind: 'single' | 'cross' | 'trap'; theme: string; tickers: string[]; expected_answer: string; key_facts: string[]; status: string } | null;
+};
+export type RagEvalStep = { runId: number; done: number; remaining: number; status: string; scores?: RagEvalScores; gate?: RagEvalGate };
+
+const ragPost = <T>(body: Record<string, unknown>) => request<T>('/api/rag', { method: 'POST', body: JSON.stringify(body) });
+export const getRagEvalOverview = () => ragPost<RagEvalOverview>({ action: 'eval_overview' });
+export const buildRagGolden = () => ragPost<{ added: Record<string, number>; rejected: number; counts: Record<string, number>; costUsd: number; log: string[] }>({ action: 'golden_build' });
+export const startRagEval = (label?: string) => ragPost<RagEvalStep>({ action: 'eval_start', label });
+export const stepRagEval = (runId: number) => ragPost<RagEvalStep>({ action: 'eval_step', run_id: runId });
+export const getRagEvalResults = (runId: number) => ragPost<{ results: RagEvalResult[] }>({ action: 'eval_results', run_id: runId });
+export const reviewRagGolden = (id: number, status: 'approved' | 'rejected') => ragPost<{ ok: boolean }>({ action: 'golden_review', id, status });
+
 /** Hierarchical RAG: rank stock profiles for the goal, drill into their best sections and chunks, Claude sizes the picks. */
 export function ragPortfolioFit(goal: string, risk: RagRisk = 'balanced', picks = 5, portfolioId: string | null = null): Promise<RagPortfolioFit> {
   return request<RagPortfolioFit>('/api/rag', { method: 'POST', body: JSON.stringify({ action: 'portfolio_fit', goal, risk, picks, portfolio_id: portfolioId }) });
