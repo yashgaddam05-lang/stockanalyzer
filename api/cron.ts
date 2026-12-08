@@ -152,10 +152,21 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       return;
     }
     if (job === 'rag-eval') {
-      // Nightly golden-set eval (Phase 1): every 10 minutes 11:00-12:50 UTC, each call continues the open run or starts
-      // one when the last finished run is older than 20 hours. Scores and the gate land in rag_eval_runs.
-      const result = await evalCron({ deadlineMs: 270_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
-      response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), result: 'error' in result ? result : { runId: result.runId, note: result.note, remaining: result.remaining, gate: result.scores ? 'scored' : undefined } });
+      // Nightly golden-set eval (Phase 1) at 11:00 UTC. Vercel Hobby allows one run a day, so a call that leaves questions
+      // over re-invokes this job (a new function, up to 8 hops) before it returns. Scores and the gate land in rag_eval_runs.
+      const hop = Math.max(0, Number(getQueryValue(request, 'hop')) || 0);
+      const result = await evalCron({ deadlineMs: 250_000 }).catch((e: unknown) => ({ error: (e as Error)?.message ?? String(e) }));
+      let chained = false;
+      if (!('error' in result) && (result.remaining ?? 0) > 0 && hop < 8) {
+        const host = request.headers?.['x-forwarded-host'] ?? request.headers?.host;
+        const origin = typeof host === 'string' ? `https://${host}` : 'https://3xhunter.com';
+        // Wait only until the next invocation is accepted; it runs on its own.
+        chained = await Promise.race([
+          fetch(`${origin}/api/cron?job=rag-eval&hop=${hop + 1}`, { headers: { authorization: `Bearer ${secret}` } }).then(() => true, () => false),
+          new Promise<boolean>((r) => setTimeout(() => r(true), 3000)),
+        ]);
+      }
+      response.status('error' in result ? 500 : 200).json({ job, ok: !('error' in result), hop, chained, result: 'error' in result ? result : { runId: result.runId, note: result.note, remaining: result.remaining, scored: Boolean(result.scores) } });
       return;
     }
     if (job === 'rag-aws') {

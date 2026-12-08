@@ -86,7 +86,7 @@
     },
     {
       "path": "/api/cron?job=rag-eval",
-      "schedule": "*/10 11-12 * * *"
+      "schedule": "0 11 * * *"
     },
     {
       "path": "/api/cron?job=brokerage",

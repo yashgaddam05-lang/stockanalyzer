@@ -28,7 +28,7 @@ const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.
 const TARGET = { single: 70, cross: 15, trap: 15 };
 const POOL = 25; // candidate passages the golden builder reads per company
 const EVAL_K = 6; // excerpts per answer, as a Researched assistant answer
-const CONCURRENCY = 3;
+const CONCURRENCY = 4;
 
 export const TARGETS = { hit: 0.85, faithful: 0.95, correct: 0.8, trap: 1, p95_ms: 8000, cost: 0.03 };
 const REGRESSION = 0.03;
