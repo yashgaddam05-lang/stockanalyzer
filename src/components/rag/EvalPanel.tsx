@@ -130,7 +130,7 @@ export function EvalPanel() {
       <p className="text-xs text-neutral-500">
         Trader questions with known answers, run through the same filing search the assistant uses. Claude Sonnet grades each
         answer against the expected one. Traps are questions we have no data for: the right answer says so. Runs nightly at
-        11:00 UTC; a run fails its gate if it misses a target or drops more than 3 points.
+        11:00 UTC; a run fails its gate if it misses a target or drops more than 5 points.
       </p>
       {log && <p className="font-mono text-xs text-neutral-600">{log}</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}

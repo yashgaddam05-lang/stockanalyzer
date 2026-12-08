@@ -13,7 +13,7 @@
  *
  * Scores per run (rag_eval_runs.scores): hit rate (a proving chunk was retrieved), correctness, faithfulness (claims
  * backed by the cited excerpts), trap refusal, false refusal, P50/P95 latency, cost per question. The gate fails a run
- * that misses a target or drops more than 3 points against the previous finished run.
+ * that misses a target or drops more than 5 points (traps: more than one item) against the previous finished run.
  */
 import { supabaseAdmin } from './_supabase.js';
 import { completeChat, type Usage } from './_llm.js';
@@ -31,7 +31,10 @@ const EVAL_K = 6; // excerpts per answer, as a Researched assistant answer
 const CONCURRENCY = 4;
 
 export const TARGETS = { hit: 0.85, faithful: 0.95, correct: 0.8, trap: 1, p95_ms: 8000, cost: 0.03 };
-const REGRESSION = 0.03;
+// Two identical baseline runs (7 Dec 2026) differed by 3 points on correctness and 1 of 15 traps, so a drop only counts
+// past 5 points, or more than one trap.
+const REGRESSION = 0.05;
+const TRAP_REGRESSION = 0.1;
 
 // Theme questions compared across three companies (cross items).
 const CROSS_QIDS = [69, 67, 33, 77, 37, 36, 46, 30, 35, 72, 76, 90, 40, 38, 49];
@@ -357,7 +360,7 @@ function gate(s: EvalScores, prev: EvalScores | null): { pass: boolean; misses: 
   if (prev) for (const k of ['hit', 'correct', 'faithful', 'trap'] as const) {
     const a = s[k];
     const b = prev[k];
-    if (a != null && b != null && b - a > REGRESSION) regressions.push(`${k} ${b} -> ${a}`);
+    if (a != null && b != null && b - a > (k === 'trap' ? TRAP_REGRESSION : REGRESSION)) regressions.push(`${k} ${b} -> ${a}`);
   }
   return { pass: !misses.length && !regressions.length, misses, regressions };
 }
