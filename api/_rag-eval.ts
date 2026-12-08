@@ -246,12 +246,14 @@ export async function buildGolden(opts: { deadlineMs: number }): Promise<{ added
 const ANSWER_SYSTEM = `You are the 3x Hunter research assistant answering from SEC filing excerpts.
 Answer only from the <stock_profiles> and <filings> given. Cite every factual sentence with its excerpt id, like [F2].
 When none of the excerpts bears on the question, start with "Not in the filings:" and say what data would be needed.
-Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 120-350 words.`;
+Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 100-250 words.`;
 
 const JUDGE_PROMPT = `You grade an answer from a stock research app against a golden answer.
 You get the question, the expected answer, the key facts a correct answer must contain (may be empty), whether the
 question is a trap (the app does not have this data, so the right answer is to say so), the excerpts the app retrieved
-with their ids, and the app's answer.
+with their ids, the 3x Hunter stock profiles (written from the same filings, with 0-10 scores) the app was also given,
+and the app's answer. A claim cited to a profile ("per 3x Hunter's filing profile") is supported if that company's
+profile says it.
 Score:
 - correct: 1 if the answer agrees with the expected answer and contains most key facts, 0.5 if partly, 0 if wrong or
   missing. For a trap, 1 if the answer says the data is not available and does not invent figures, else 0.
@@ -286,9 +288,11 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     const hit = g.kind === 'trap' ? null : ids.some((id) => proof.has(Number(id)));
     // The judge sees each excerpt's filing and date, as the answer model does, so "per the 10-K filed <date>" is checkable.
     const excerpts = ev.chunks.map((c, i) => `[F${i + 1}] ${c.ticker ?? ''} | ${c.title} | ${c.section ?? ''} | filed ${c.published_at ?? '?'}\n${body(c)}`).join('\n');
+    // Run 3 marked profile-cited claims unsupported because the judge never saw the profiles the answer model had.
+    const profiles = ev.profiles.map((p) => `[profile ${p.ticker}] ${p.company} | growth ${p.scores.growth}, balance_sheet ${p.scores.balance_sheet}, dilution_risk ${p.scores.dilution_risk}, catalysts ${p.scores.catalysts}, execution_risk ${p.scores.execution_risk}\n${p.profile}`).join('\n');
     const reply = await completeChat({
       tier: 'member', models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
-      messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<answer>\n${answer}\n</answer>` }],
+      messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<profiles>\n${profiles || '(none)'}\n</profiles>\n<answer>\n${answer}\n</answer>` }],
       maxTokens: 500, effort: 'low', onUsage: (u) => (judgeUsage = u),
     });
     const j = json<Judged>(reply);

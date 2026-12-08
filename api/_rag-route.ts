@@ -39,7 +39,7 @@ export async function filingEvidence(question: string, tickers: string[], k: num
     const named = await namedInQuestion(question);
     const mine = MINE.test(question);
     const across = named.length >= 2 || mine || (named.length === 0 && tickers.length === 0 && ACROSS.test(question));
-    // Rerank: hybrid search finds 20 candidates, Claude Haiku scores each 0-10 for this question, the best n are kept.
+    // Rerank: hybrid search finds 14 candidates, Claude Haiku scores each 0-10 for this question, the best n are kept.
     // Plain hybrid top-k missed the proving passage on 18% of golden questions (eval run 1, 7 Dec 2026).
     const flat = async (n: number, only?: string[]) => {
       const scope = only ?? (tickers.length ? tickers : undefined);
@@ -78,7 +78,8 @@ Answer from whatever the excerpts do support, even if only partly: state the fac
 from them when the question asks (a cash runway from cash and burn, a share from two numbers) and show the sum, and say
 plainly what they leave out. Describe what the company says about a theme even when it does not use the question's exact
 words (a commodity business with volatile prices is cyclical). Only when no excerpt bears on the question at all, say the
-filings do not cover it.`;
+filings do not cover it. When comparing companies, back each company's claims with its own excerpts (check the ticker) or
+its own profile, never carry one company's facts over to another, and state no figure that is not written in them.`;
 
 export function filingsBlock(chunks: RagChunk[], profiles: TreeStock[] = []): string {
   if (!chunks.length && !profiles.length) return '';

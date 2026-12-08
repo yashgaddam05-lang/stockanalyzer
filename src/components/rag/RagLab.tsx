@@ -81,7 +81,7 @@ export function RagLab() {
           <p className="mt-1 max-w-2xl text-sm text-neutral-600">
             Questions answered only from indexed SEC filings (10-K and 10-Q Risk Factors and MD&amp;A) and our research briefs. Filings
             are indexed where the text says most first: dilution, short cash runway, 8-K pace and activists on top of the 3x score. Naive: vector search only. Hybrid: filter to the companies named, run vector and keyword search, and merge the two rankings. Ask the same
-            question in each mode to compare. Rerank: hybrid finds 20 candidates, then Claude scores each 0-10 for how directly it
+            question in each mode to compare. Rerank: hybrid finds 14 candidates, then Claude scores each 0-10 for how directly it
             answers the question, and the best 6 go to the answer.
           </p>
         </div>

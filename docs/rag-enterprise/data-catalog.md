@@ -2,8 +2,8 @@
 
 Measured 2026-12-07 on Supabase project `irbwaucilrznbqynhtmr` (Postgres + pgvector 0.8.2, 311 MB of 500 MB Free).
 Every public table has row-level security on. The question map (112 trader questions → data) lives in
-`api/_rag-questions.ts`: 17 answerable now, 48 partly, 47 need data we do not collect. By route:
-filings 28, facts 28, both 9, none 47.
+`api/_rag-questions.ts`: 17 answerable now, 51 partly, 44 need data we do not collect. By route:
+filings 31, facts 28, both 9, none 44.
 
 ## Retrieval paths
 - **RAG (embedded text):** `rag_documents`, `rag_chunks`, `rag_nodes`. Only public SEC filing text and the app's own
