@@ -291,12 +291,15 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     const excerpts = ev.chunks.map((c, i) => `[F${i + 1}] ${c.ticker ?? ''} | ${c.title} | ${c.section ?? ''} | filed ${c.published_at ?? '?'}\n${body(c)}`).join('\n');
     // Run 3 marked profile-cited claims unsupported because the judge never saw the profiles the answer model had.
     const profiles = ev.profiles.map((p) => `[profile ${p.ticker}] ${p.company} | growth ${p.scores.growth}, balance_sheet ${p.scores.balance_sheet}, dilution_risk ${p.scores.dilution_risk}, catalysts ${p.scores.catalysts}, execution_risk ${p.scores.execution_risk}\n${p.profile}`).join('\n');
-    const reply = await completeChat({
+    const judge = () => completeChat({
       tier: 'member', models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
       messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<profiles>\n${profiles || '(none)'}\n</profiles>\n<answer>\n${answer}\n</answer>` }],
-      maxTokens: 1000, effort: 'low', onUsage: (u) => (judgeUsage = u), // 500 cut 7 replies once profiles were added
-    });
-    const j = json<Judged>(reply);
+      maxTokens: 1000, effort: 'low', onUsage: (u) => (judgeUsage = addUsage(judgeUsage, u)), // 500 cut 7 replies once profiles were added
+    }).catch((e: unknown) => `judge call failed: ${(e as Error)?.message ?? String(e)}`);
+    // Runs 5-6 lost 7-12 grades to unusable judge replies while the provider was slow: retry once, keep the raw reply.
+    let reply = await judge();
+    let j = json<Judged>(reply);
+    if (!j) { reply = await judge(); j = json<Judged>(reply); }
     const { error } = await supabaseAdmin.from('rag_eval_results').upsert({
       run_id: runId, golden_id: g.id, route: ev.route, retrieved_ids: ids, hit, answer,
       correct: j ? Math.max(0, Math.min(1, Number(j.correct))) : null,
@@ -305,7 +308,7 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
       refused: j ? Boolean(j.refused) : /^not in the filings/i.test(answer.trim()),
       unsupported: (j?.unsupported ?? []).slice(0, 3).map(String),
       retrieval_ms: t1 - t0, latency_ms: latency, cost_usd: costOf(answerUsage), judge_cost_usd: costOf(judgeUsage),
-      error: ev.error ?? (j ? null : 'judge reply not parsed'),
+      error: ev.error ?? (j ? null : `judge reply not parsed: ${reply.slice(0, 200)}`),
     });
     if (error) throw error;
   } catch (e) {
