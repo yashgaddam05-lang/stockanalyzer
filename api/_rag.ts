@@ -24,6 +24,7 @@ const TENQ_MIN_VALUE = 60; // ...as do stocks whose RAG value is at least this (
 // Tried 14 x 550 to cut latency (eval run 4): 7 golden questions lost their proving passage (hit 0.96 -> 0.88). Keep 20 x 700.
 const RERANK_CANDIDATES = 20; // hybrid hands the reranker this many (rag_hybrid's maximum)
 const RERANK_SNIPPET = 700; // characters of each candidate the reranker reads
+const RERANK_TIMEOUT_MS = 3500; // typical rerank is 1-2.5 s
 const RERANK_MODELS = ['anthropic/claude-haiku-5.5'];
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
 
@@ -517,7 +518,9 @@ export async function askRag(question: string, k = 6, mode: RagMode = 'naive', o
   let rerankFailed = false;
   let considered: { id: number; title: string; section: string | null; hybrid_rank: number; rerank_score: number | null; kept: boolean; preview: string }[] = [];
   if (mode === 'rerank' && found.length) {
-    const scores = await rerank(question, found, (u) => (usage = addUsage(usage, u))).catch(() => null);
+    // Capped: the reranker's slow tail added up to 6 s (eval run 5, 7 Dec 2026). Past the cap, keep hybrid order.
+    const cap = new Promise<null>((resolve) => setTimeout(() => resolve(null), RERANK_TIMEOUT_MS));
+    const scores = await Promise.race([rerank(question, found, (u) => (usage = addUsage(usage, u))).catch(() => null), cap]);
     rerankFailed = !scores;
     const scored = found.map((c, i) => ({ ...c, hybrid_rank: i + 1, rerank_score: scores?.get(i) ?? null }));
     // Highest score first; ties and unscored passages keep their hybrid order.

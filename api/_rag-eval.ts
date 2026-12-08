@@ -294,7 +294,7 @@ async function evalOne(runId: number, g: GoldenRow): Promise<number> {
     const reply = await completeChat({
       tier: 'member', models: JUDGE_MODELS, system: [{ text: JUDGE_PROMPT }],
       messages: [{ role: 'user', content: `<question>${g.question}</question>\n<trap>${g.kind === 'trap'}</trap>\n<expected>${g.expected_answer}</expected>\n<key_facts>${JSON.stringify(g.key_facts)}</key_facts>\n<excerpts>\n${excerpts || '(none)'}\n</excerpts>\n<profiles>\n${profiles || '(none)'}\n</profiles>\n<answer>\n${answer}\n</answer>` }],
-      maxTokens: 500, effort: 'low', onUsage: (u) => (judgeUsage = u),
+      maxTokens: 1000, effort: 'low', onUsage: (u) => (judgeUsage = u), // 500 cut 7 replies once profiles were added
     });
     const j = json<Judged>(reply);
     const { error } = await supabaseAdmin.from('rag_eval_results').upsert({
