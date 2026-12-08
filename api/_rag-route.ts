@@ -39,7 +39,7 @@ export async function filingEvidence(question: string, tickers: string[], k: num
     const named = await namedInQuestion(question);
     const mine = MINE.test(question);
     const across = named.length >= 2 || mine || (named.length === 0 && tickers.length === 0 && ACROSS.test(question));
-    // Rerank: hybrid search finds 14 candidates, Claude Haiku scores each 0-10 for this question, the best n are kept.
+    // Rerank: hybrid search finds 20 candidates, Claude Haiku scores each 0-10 for this question, the best n are kept.
     // Plain hybrid top-k missed the proving passage on 18% of golden questions (eval run 1, 7 Dec 2026).
     const flat = async (n: number, only?: string[]) => {
       const scope = only ?? (tickers.length ? tickers : undefined);

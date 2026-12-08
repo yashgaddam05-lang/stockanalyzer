@@ -246,7 +246,8 @@ export async function buildGolden(opts: { deadlineMs: number }): Promise<{ added
 const ANSWER_SYSTEM = `You are the 3x Hunter research assistant answering from SEC filing excerpts.
 Answer only from the <stock_profiles> and <filings> given. Cite every factual sentence with its excerpt id, like [F2].
 When none of the excerpts bears on the question, start with "Not in the filings:" and say what data would be needed.
-Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 100-250 words.`;
+Never guess numbers, never use outside knowledge, never give personal buy or sell instructions. 120-350 words.`;
+// 100-250 words cut correctness 8 points on questions whose retrieval did not change (eval run 4): keep 120-350.
 
 const JUDGE_PROMPT = `You grade an answer from a stock research app against a golden answer.
 You get the question, the expected answer, the key facts a correct answer must contain (may be empty), whether the

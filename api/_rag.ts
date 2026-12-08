@@ -21,9 +21,9 @@ const SECTION_MAX_CHARS = 120_000; // cap per 10-K section (~85 chunks)
 const MAX_FILINGS = Number(process.env.RAG_MAX_FILINGS ?? 200); // 10-Ks + 10-Qs; ~0.9 MB each keeps the Free plan under 500 MB
 const TENQ_MIN_SCORE = 50; // stocks scoring at least this also get their latest 10-Q (fresher risks and results)
 const TENQ_MIN_VALUE = 60; // ...as do stocks whose RAG value is at least this (fast-moving dilution and event stories)
-// 14 x 550 chars instead of 20 x 700: rerank added ~1.5 s per question (eval run 3, p95 8.8 s vs an 8 s target).
-const RERANK_CANDIDATES = 14; // hybrid hands the reranker this many (rag_hybrid allows up to 20)
-const RERANK_SNIPPET = 550; // characters of each candidate the reranker reads
+// Tried 14 x 550 to cut latency (eval run 4): 7 golden questions lost their proving passage (hit 0.96 -> 0.88). Keep 20 x 700.
+const RERANK_CANDIDATES = 20; // hybrid hands the reranker this many (rag_hybrid's maximum)
+const RERANK_SNIPPET = 700; // characters of each candidate the reranker reads
 const RERANK_MODELS = ['anthropic/claude-haiku-5.5'];
 const ANSWER_MODELS = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'];
 
@@ -445,7 +445,7 @@ export function pickSpread<T extends { doc_id: number; ticker: string | null; re
  * hybrid: if the question names companies, search only their chunks. Run vector search and keyword search (top 40 each),
  *         merge them with reciprocal rank fusion, and when no company is named allow at most 2 chunks per document so
  *         the answer sees several companies instead of six slices of one filing.
- * rerank: hybrid, but take 14 candidates (up to 4 per filing), have a model score each one's relevance 0-10, and keep the
+ * rerank: hybrid, but take 20 candidates (up to 4 per filing), have a model score each one's relevance 0-10, and keep the
  *         best k. On a tied score a company not yet picked goes first; at most 2 per filing when no single company is named.
  */
 /** pgvector comes back from PostgREST as the text "[0.01,-0.2,...]". */
