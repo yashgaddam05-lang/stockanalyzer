@@ -110,9 +110,18 @@ async function awsFetch(service: string, host: string, method: string, path: str
   return fetch(`https://${host}${path}`, { method, headers: signed.headers as Record<string, string>, body });
 }
 
-async function bedrockJson<T>(api: 'agent' | 'agent-runtime', method: string, path: string, payload?: unknown): Promise<T> {
+// Bedrock calls that need model quota can hang for a minute while throttled; past this they count as throttled.
+const BEDROCK_QUERY_TIMEOUT_MS = 15_000;
+
+async function bedrockJson<T>(api: 'agent' | 'agent-runtime', method: string, path: string, payload?: unknown, timeoutMs?: number): Promise<T> {
   const host = `bedrock-${api}.${region()}.amazonaws.com`;
-  const res = await awsFetch('bedrock', host, method, path, payload === undefined ? undefined : JSON.stringify(payload));
+  const body = payload === undefined ? undefined : JSON.stringify(payload);
+  const res = timeoutMs
+    ? await Promise.race([
+        awsFetch('bedrock', host, method, path, body),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Bedrock ${api} timed out after ${timeoutMs} ms (throttled)`)), timeoutMs)),
+      ])
+    : await awsFetch('bedrock', host, method, path, body);
   const text = await res.text();
   if (!res.ok) throw new Error(`Bedrock ${api} ${res.status}: ${text.slice(0, 300)}`);
   return (text ? JSON.parse(text) : {}) as T;
@@ -170,7 +179,7 @@ export async function retrieveAws(question: string, k = 6, tickers?: string[]): 
   const out = await bedrockJson<{ retrievalResults?: RetrievalResult[] }>('agent-runtime', 'POST', `/knowledgebases/${kbId()}/retrieve`, {
     retrievalQuery: { text: question },
     retrievalConfiguration: { vectorSearchConfiguration: { numberOfResults: k, ...(filter ? { filter } : {}) } },
-  });
+  }, BEDROCK_QUERY_TIMEOUT_MS);
   return { chunks: (out.retrievalResults ?? []).map(toChunk), ms: Date.now() - t0 };
 }
 
@@ -216,7 +225,7 @@ export async function queryVectorsAws(question: string, k = 6, tickers?: string[
   return { chunks, ms: Date.now() - t0 };
 }
 
-const throttled = (e: unknown) => /\b429\b|Throttl|rate is too high|Too many requests/i.test(String((e as Error)?.message ?? e));
+const throttled = (e: unknown) => /\b429\b|Throttl|rate is too high|Too many requests|timed out/i.test(String((e as Error)?.message ?? e));
 
 export type AwsMode = 'retrieve' | 'generate' | 'vectors';
 
@@ -339,7 +348,7 @@ async function generateAws(question: string, k: number, tickers: string[] | unde
           },
         },
       },
-    });
+    }, BEDROCK_QUERY_TIMEOUT_MS);
     const seen = new Map<string, AwsChunk>();
     const citations = (out.citations ?? []).map((c) => {
       const refs = (c.retrievedReferences ?? []).map(toChunk);
