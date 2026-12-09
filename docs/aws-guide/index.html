@@ -1,4 +1,5 @@
 <title>3x Hunter AWS Guide</title>
+<meta name="claude:search" content="A field manual for the 3x Hunter AWS account: how it was set up, every AWS service in use, the CI/CD pipeline, agents Lambda, security baseline and the RAG Knowledge Base on S3 Vectors. Numbered stations with console paths, screenshots and step-by-step walkthroughs, plus a list of what is left to finish.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -46,7 +47,7 @@ code{font:13.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(
 nav.toc{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
 body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:6}
 nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
-nav.toc a{white-space:nowrap;text-decoration:none;font-size:14px;padding:6px 10px;border-radius:5px;color:var(--ink)}
+nav.toc a{flex:none;white-space:nowrap;text-decoration:none;font-size:14px;padding:6px 10px;border-radius:5px;color:var(--ink)}
 nav.toc a:hover{background:var(--zone)}
 section.st{padding-block:40px;border-bottom:1px solid var(--line);scroll-margin-top:52px}
 .sthead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:6px}
@@ -91,19 +92,20 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
 <header class="strip pad">
   <div class="wrap">
     <h1>3x Hunter on AWS: the walkthrough</h1>
-    <p>Everything we built on AWS, station by station: where to click to find it, what you are looking at, and how to change, add or remove it safely. The CI/CD pipeline and the agents Lambda are live and passing. Claude on Bedrock is the one piece still blocked, by the account's Free plan.</p>
+    <p>Everything we built on AWS, station by station: where to click to find it, what you are looking at, and how to change, add or remove it safely. Updated 8 December 2026: five stacks, 21 AWS services in use, all healthy. The CI/CD pipeline, agents Lambda, security baseline and RAG on S3 Vectors are live. Claude and Titan on Bedrock are the one piece still blocked: the account is on the <b>Free plan</b>, every Bedrock model quota is 0, and a support case is open.</p>
     <div class="facts">
       <div>Account<b>677307222200</b></div>
       <div>Region<b>us-east-1 · N. Virginia</b></div>
       <div>Repo<b>stockanalyzer · main</b></div>
-      <div>Last deploy<b>62468c3 · passed</b></div>
+      <div>Plan<b>Free · $138 credit left</b></div>
+      <div>Stacks<b>5 · all healthy</b></div>
     </div>
   </div>
 </header>
 
 <nav class="toc pad" aria-label="Sections">
   <div class="wrap">
-    <a href="#map">Map</a><a href="#rules">Golden rules</a><a href="#stacks">1 Stacks</a><a href="#pipeline">2 Pipeline</a><a href="#build">3 Build</a><a href="#github">4 GitHub link</a><a href="#lambda">5 Agents Lambda</a><a href="#agents">6 Agent design</a><a href="#dashboard">7 Dashboard</a><a href="#alarms">8 Alarms</a><a href="#logs">9 Logs &amp; traces</a><a href="#email">10 Email alerts</a><a href="#s3">11 S3 &amp; backups</a><a href="#iam">12 Access</a><a href="#budget">13 Budget</a><a href="#security">14 Security</a><a href="#uptime">15 Uptime</a><a href="#staging">16 Staging</a><a href="#bedrock">17 Bedrock</a><a href="#teardown">18 Tear down</a><a href="#todo">Your to-do</a>
+    <a href="#map">Map</a><a href="#built">How we built it</a><a href="#services">21 services</a><a href="#rules">Golden rules</a><a href="#stacks">1 Stacks</a><a href="#pipeline">2 Pipeline</a><a href="#build">3 Build</a><a href="#github">4 GitHub link</a><a href="#lambda">5 Agents Lambda</a><a href="#agents">6 Agent design</a><a href="#dashboard">7 Dashboard</a><a href="#alarms">8 Alarms</a><a href="#logs">9 Logs &amp; traces</a><a href="#email">10 Email alerts</a><a href="#s3">11 S3 &amp; backups</a><a href="#iam">12 Access</a><a href="#budget">13 Budget</a><a href="#security">14 Security</a><a href="#uptime">15 Uptime</a><a href="#staging">16 Staging</a><a href="#bedrock">17 Bedrock</a><a href="#rag">19 RAG stack</a><a href="#ragsite">20 RAG in the app</a><a href="#teardown">21 Tear down</a><a href="#todo">Left to do</a>
   </div>
 </nav>
 
@@ -126,13 +128,19 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
       <a class="node live" href="#dashboard">Dashboard<small>3xhunter</small></a><span class="arrow">·</span>
       <a class="node live" href="#logs">Logs + traces<small>30-day retention</small></a><span class="arrow">·</span>
       <a class="node live" href="#alarms">2 alarms<small>errors, slow</small></a><span class="arrow">→</span>
-      <a class="node block" href="#email">Email via SNS<small>confirm pending</small></a><span class="arrow">←</span>
+      <a class="node block" href="#email">Email via SNS<small>0 subscribers</small></a><span class="arrow">←</span>
       <a class="node live" href="#email">EventBridge<small>pipeline failed</small></a></div></div>
     <div class="lane"><b>Protect</b><div class="flow">
       <a class="node live" href="#iam">6 IAM roles<small>least privilege</small></a><span class="arrow">·</span>
       <a class="node live" href="#iam">Keyless logins<small>GitHub + Vercel OIDC</small></a><span class="arrow">·</span>
-      <a class="node" href="#s3">DB backup bucket<small>waiting on DB secret</small></a><span class="arrow">·</span>
+      <a class="node block" href="#s3">DB backup<small>failing nightly: no DB secret</small></a><span class="arrow">·</span>
       <a class="node live" href="#budget">$50 budget<small>alerts 80% / 100%</small></a></div></div>
+    <div class="lane"><b>Answer from filings (RAG)</b><div class="flow">
+      <a class="node live" href="#ragsite">Supabase chunks<small>7,963 passages</small></a><span class="arrow">→</span>
+      <a class="node live" href="#rag">S3 corpus<small>nightly sync</small></a><span class="arrow">→</span>
+      <a class="node live" href="#rag">S3 Vectors<small>rag-chunks-gte · answering</small></a><span class="arrow">·</span>
+      <a class="node block" href="#bedrock">Bedrock KB + Titan<small>blocked: quota 0</small></a><span class="arrow">→</span>
+      <a class="node live" href="#ragsite">Admin → RAG lab<small>compare panel</small></a></div></div>
     <div class="key"><span><i style="background:var(--ok)"></i>Live and verified</span><span><i style="background:var(--warn)"></i>Needs an action from you</span><span><i style="background:var(--zone);border:1px solid var(--line)"></i>Built, idle until used</span></div>
   </div>
 </section>
@@ -141,13 +149,58 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
   <div class="wrap">
     <div><h3>1. Code is the source of truth</h3><p>The agents, the pipeline, the alarms and the dashboard are all defined in files in the repo (<code>infra/agents.yaml</code>, <code>infra/pipeline.yaml</code>, <code>buildspec.yml</code>, <code>agents/src</code>). A change made only in the console works until the next deploy, which can put it back. To make a change stick, change the file and push to <code>main</code>.</p></div>
     <div><h3>2. Always check the region</h3><p>Top right of every console page must say <b>United States (N. Virginia)</b>. If a resource "disappeared", you are almost always in another region. IAM and Budgets show <b>Global</b>, which is correct.</p></div>
-    <div><h3>3. Delete through stacks, in order</h3><p>Almost everything belongs to one of four CloudFormation stacks. Delete the stack, not the pieces, and delete <b>hunter3x-agents before hunter3x-pipeline</b>. Doing it the other way round is what jammed both stacks during setup. <a href="#teardown">Full order in station 18.</a></p></div>
+    <div><h3>3. Delete through stacks, in order</h3><p>Almost everything belongs to one of five CloudFormation stacks. Delete the stack, not the pieces, and delete <b>hunter3x-agents before hunter3x-pipeline</b>. Doing it the other way round is what jammed both stacks during setup. <a href="#teardown">Full order in station 21.</a></p></div>
   </div>
 </div>
 
+
+<section class="st pad" id="built"><div class="wrap">
+  <div class="sthead"><span class="n">0</span><h2>How we built it</h2></div>
+  <p class="what">Nothing was clicked together by hand. Every piece is a file in the repo, deployed with the AWS command line or by the pipeline, so the whole account can be rebuilt from <code>infra/</code> and <code>scripts/aws/</code>. No AWS password or access key is stored anywhere: GitHub and Vercel sign in with short-lived tokens.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Step</th><th>File</th><th>What it created</th><th>Status</th></tr></thead><tbody>
+    <tr><td>2 Dec</td><td>1. One-time account setup</td><td><code>scripts/aws/setup.sh</code></td><td>$50 budget, private backup bucket, GitHub and Vercel keyless logins, roles <code>3xhunter-db-backup</code> and <code>3xhunter-bedrock</code></td><td>Live</td></tr>
+    <tr><td>2 Dec</td><td>2. CI/CD</td><td><code>infra/pipeline.yaml</code> → stack <b>hunter3x-pipeline</b></td><td>GitHub connection, 2 pipelines, build project, artifact bucket, 3 roles, failure alerts</td><td>Live</td></tr>
+    <tr><td>2 Dec</td><td>3. Agents</td><td><code>infra/agents.yaml</code> → <b>hunter3x-agents</b> (deployed by the pipeline)</td><td>Agents Lambda + private URL, logs, traces, 2 alarms, dashboard</td><td>Live, waits on Bedrock</td></tr>
+    <tr><td>3 Dec</td><td>4. Staging copy</td><td>same template, <b>hunter3x-agents-staging</b></td><td>Separate Lambda for testing, no site access</td><td>Live</td></tr>
+    <tr><td>3 Dec</td><td>5. Security + uptime</td><td><code>infra/security.yaml</code> → <b>hunter3x-security</b></td><td>CloudTrail, Config, Access Analyzer, 2 uptime checks, AI budget</td><td>Live</td></tr>
+    <tr><td>7 Dec</td><td>6. RAG on AWS</td><td><code>infra/rag.yaml</code> via <code>scripts/aws/rag-deploy.sh</code> → <b>hunter3x-rag</b></td><td>S3 corpus, S3 Vectors bucket + 2 indexes, Knowledge Base, data source, KB role, site permissions; 4 Vercel settings</td><td>Live on S3 Vectors; Bedrock blocked</td></tr>
+    <tr><td>8 Dec</td><td>7. Fallback fix</td><td><code>api/_rag-aws.ts</code> (commit b78ca79)</td><td>Bedrock calls give up after 15 s and answer from S3 Vectors</td><td>Live</td></tr>
+  </tbody></table></div>
+  <div class="note" style="margin-top:16px">How a deploy works: <code>aws cloudformation deploy --template-file infra/&lt;name&gt;.yaml --stack-name hunter3x-&lt;name&gt;</code>. CloudFormation compares the file with what's running and changes only the difference. The agents stack is redeployed by the pipeline on every push; the other four are redeployed by hand when their file changes.</div>
+</div></section>
+
+<section class="st pad" id="services"><div class="wrap">
+  <div class="sthead"><span class="n">∑</span><h2>21 AWS services in use, 2 waiting</h2></div>
+  <p class="what">Every AWS service this account touches, what we use it for, and where it's explained below.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Service</th><th>What it does for 3x Hunter</th><th>Station</th></tr></thead><tbody>
+    <tr><td>1</td><td>CloudFormation</td><td>5 stacks that own every resource</td><td><a href="#stacks">1</a></td></tr>
+    <tr><td>2</td><td>CodePipeline</td><td>2 pipelines: main → live, staging → test copy</td><td><a href="#pipeline">2</a></td></tr>
+    <tr><td>3</td><td>CodeBuild</td><td>Quality gate, tests, packaging, smoke test</td><td><a href="#build">3</a></td></tr>
+    <tr><td>4</td><td>CodeConnections</td><td>Authorised link to the GitHub repo</td><td><a href="#github">4</a></td></tr>
+    <tr><td>5</td><td>Lambda</td><td>Agents function (+ staging copy) with a private streaming URL</td><td><a href="#lambda">5</a></td></tr>
+    <tr><td>6</td><td>CloudWatch</td><td>Logs, 4 alarms, dashboard</td><td><a href="#dashboard">7</a>–<a href="#logs">9</a></td></tr>
+    <tr><td>7</td><td>X-Ray</td><td>Timeline of each agent call</td><td><a href="#logs">9</a></td></tr>
+    <tr><td>8</td><td>SNS</td><td>3 email alert topics</td><td><a href="#email">10</a></td></tr>
+    <tr><td>9</td><td>EventBridge</td><td>Rules that turn pipeline failures and findings into alerts</td><td><a href="#email">10</a></td></tr>
+    <tr><td>10</td><td>S3</td><td>5 buckets: backups, build artifacts, templates, audit log, RAG corpus</td><td><a href="#s3">11</a>, <a href="#rag">19</a></td></tr>
+    <tr><td>11</td><td>IAM</td><td>Least-privilege roles and 2 keyless login providers</td><td><a href="#iam">12</a></td></tr>
+    <tr><td>12</td><td>STS</td><td>Short-lived credentials for Vercel and GitHub</td><td><a href="#iam">12</a></td></tr>
+    <tr><td>13</td><td>AWS Budgets</td><td>$50 account budget + $25 AI budget</td><td><a href="#budget">13</a></td></tr>
+    <tr><td>14</td><td>CloudTrail</td><td>Audit log of every API call</td><td><a href="#security">14</a></td></tr>
+    <tr><td>15</td><td>AWS Config</td><td>History of every resource's settings</td><td><a href="#security">14</a></td></tr>
+    <tr><td>16</td><td>IAM Access Analyzer</td><td>Flags anything shared outside the account</td><td><a href="#security">14</a></td></tr>
+    <tr><td>17</td><td>Route 53 health checks</td><td>Site and API uptime every 30 s</td><td><a href="#uptime">15</a></td></tr>
+    <tr><td>18</td><td>Amazon Bedrock (models)</td><td>Claude for agents and answers, Titan for embeddings. <b>Blocked: quota 0</b></td><td><a href="#bedrock">17</a></td></tr>
+    <tr><td>19</td><td>Bedrock Knowledge Bases</td><td>Managed RAG over the filings corpus. <b>Empty until the quota opens</b></td><td><a href="#rag">19</a></td></tr>
+    <tr><td>20</td><td>S3 Vectors</td><td>Vector store: answers RAG today without Bedrock</td><td><a href="#rag">19</a></td></tr>
+    <tr><td>21</td><td>AWS Support</td><td>Case #179666757600815 to restore Bedrock quotas</td><td><a href="#bedrock">17</a></td></tr>
+    <tr><td>–</td><td>GuardDuty, Security Hub</td><td>In the security template, off: the Free plan refuses both</td><td><a href="#security">14</a></td></tr>
+  </tbody></table></div>
+</div></section>
+
 <section class="st pad" id="stacks"><div class="wrap">
   <div class="sthead"><span class="n">1</span><h2>CloudFormation stacks: the master list</h2></div>
-  <p class="what">Four stacks own almost every AWS resource we made. Open a stack to see each piece it created, its full history and the exact template it runs.</p>
+  <p class="what">Five stacks own almost every AWS resource we made. Open a stack to see each piece it created, its full history and the exact template it runs.</p>
   <div class="where"><span>Console path:</span><span class="path">CloudFormation → Stacks</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks?filteringStatus=active">Open stacks</a></div>
   <div class="grid">
     <div class="ops">
@@ -156,6 +209,7 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
         <tr><td><b>hunter3x-agents</b></td><td>The agents Lambda, its URL, role, logs, 2 alarms, dashboard, alarm email topic</td><td>The pipeline, on every push</td></tr>
         <tr><td><b>hunter3x-agents-staging</b></td><td>The staging copy of the agents (no alarms, no site access)</td><td>The staging pipeline, on every push to <code>staging</code></td></tr>
         <tr><td><b>hunter3x-security</b></td><td>CloudTrail, Config, Access Analyzer, uptime checks and alarms, AI budget, ops email topic</td><td>You, by hand (rarely)</td></tr>
+        <tr><td><b>hunter3x-rag</b></td><td>RAG corpus bucket, S3 Vectors bucket and 2 indexes, Knowledge Base, data source, KB role, site permissions (8 resources)</td><td><code>scripts/aws/rag-deploy.sh</code>, by hand</td></tr>
       </tbody></table></div>
       <div class="op"><h3><span class="t">View</span>See what a stack created</h3><ol><li>Click the stack name.</li><li><b>Resources</b> tab: every piece, with a link straight to it (11 in the agents stack).</li><li><b>Events</b> tab: the history. If anything fails, click <b>View root cause</b>.</li><li><b>Template</b> tab: the exact file that was deployed.</li></ol></div>
       <div class="op"><h3><span class="t">Edit</span>Change the agents stack</h3><ol><li>Edit <code>infra/agents.yaml</code> in the repo.</li><li>Push to <code>main</code>. The pipeline redeploys it within about 4 minutes.</li></ol></div>
@@ -450,24 +504,81 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
 </div></section>
 
 <section class="st pad" id="bedrock"><div class="wrap">
-  <div class="sthead"><span class="n">17</span><h2>Amazon Bedrock (Claude)</h2></div>
-  <p class="what">This is where the agents will get Claude. The catalog lists Claude models, but calling any of them returns "not available for this account". That's because the AWS account is on the <b>Free plan</b>, and Anthropic models need the <b>Paid plan</b>. Everything else is already wired to switch over the moment they unlock.</p>
-  <div class="where"><span>Console path:</span><span class="path">Amazon Bedrock → Model catalog</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/bedrock/home?region=us-east-1#/model-catalog">Open Bedrock</a></div>
+  <div class="sthead"><span class="n">17</span><h2>Amazon Bedrock: why it's blocked and how to unlock it</h2></div>
+  <p class="what">Bedrock is where the agents and the RAG get Claude (answers) and Titan (embeddings). Everything on our side is built and waiting. AWS blocks the account in two ways, both checked live on 8 December: <b>every Bedrock model quota is 0</b> (Titan and every Claude, in us-east-1 and us-west-2), and even the root login is refused some Bedrock actions ("not authorized to perform bedrock:ListIngestionJobs"). Both come from the account still being on the <b>Free plan</b>. Credits don't help: they pay for usage, but with a quota of 0 no request ever reaches billing.</p>
+  <div class="where"><span>Console path:</span><span class="path">Amazon Bedrock → Quotas</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/bedrock/home?region=us-east-1#/model-quotas">Open quotas</a><a class="btn" href="https://support.console.aws.amazon.com/support/home#/">Open support case</a></div>
   <div class="grid">
     <div class="ops">
-      <div class="op"><h3><span class="t">Check</span>Is Claude unlocked yet?</h3><ol><li>Left menu → <b>Playground</b> → <b>Select model</b> → <b>Anthropic</b> → <b>Claude Opus 5.5</b> → type "hi" → <b>Run</b>.</li><li>A reply means it's unlocked. "Not available for this account" means it's still blocked by the plan.</li></ol></div>
-      <div class="op"><h3><span class="t">Unlock</span>When you decide to pay</h3><ol><li>Billing → account plan → <b>Upgrade to Paid plan</b>. Your $100 credit carries over, and the $50 budget keeps watch.</li><li>Then tell me. I'll set <code>BEDROCK_ENABLED=1</code> on Vercel and connect the site's assistant to this Lambda, with the current OpenRouter path as automatic fallback.</li></ol></div>
-      <div class="note ok">Until then, nothing is broken. The live site keeps answering through OpenRouter exactly as before.</div>
+      <div class="op"><h3><span class="t">Unlock</span>Step 1: upgrade to the Paid plan (the real fix)</h3><ol><li>Billing and Cost Management → <b>Account</b> (or the "free plan" banner on Console Home) → <b>Upgrade plan</b>.</li><li>Confirm. Your $138 of credits carry over and are spent first; the $50 and $25 budgets keep watch.</li><li>Expected Bedrock cost at today's traffic: under $5 a month (loading all filings once is about $0.10).</li></ol></div>
+      <div class="op"><h3><span class="t">Unlock</span>Step 2: request the quotas</h3><ol><li>Amazon Bedrock → <b>Quotas</b> → search <b>Haiku</b>. On the <b>Claude Haiku 5.5 · Geo cross-region</b> row, click <b>⋮</b> → request an increase (ask for 200,000 tokens per minute).</li><li>Search <b>Titan Text Embeddings V2</b>. Its row says "Not supported", so that one goes through the support case.</li><li>Support case <b>#179666757600815</b> already asks for both (filed 7 Dec, reply added 8 Dec). Add "Upgraded to the Paid plan" to it once step 1 is done.</li><li>Faster answer: on the case, <b>Request chat or call</b> → <b>Request phone call</b>.</li></ol></div>
+      <div class="op"><h3><span class="t">Check</span>Is it unlocked yet?</h3><ol><li>Bedrock → <b>Quotas</b>: Titan V2 and Claude Haiku 5.5 show numbers above 0.</li><li>Or <b>Playground</b> → Claude Haiku 5.5 → type "hi" → <b>Run</b>. A reply means it's open.</li></ol></div>
+      <div class="op"><h3><span class="t">Then</span>What Claude does once it's open (about 15 minutes)</h3><ol><li>Set <code>BEDROCK_ENABLED=1</code> on Vercel: the assistant answers with Claude on Bedrock, billed to AWS. OpenRouter stays as automatic fallback.</li><li>Run the first Knowledge Base load (Titan embeds all 7,963 passages) and test Retrieve and RetrieveAndGenerate.</li><li>Run the quality eval through AWS and compare it with Supabase.</li><li>Flip <code>EnablePaidPlanServices</code> to true on hunter3x-security to turn on GuardDuty and Security Hub.</li></ol></div>
+      <div class="note ok">Until then nothing is broken. The site answers through OpenRouter, and RAG on AWS answers from S3 Vectors. A blocked Bedrock call now gives up after 15 seconds and falls back on its own.</div>
     </div>
-    <div class="figs"><figure><a href="img/21-bedrock.jpg"><img src="img/21-bedrock.jpg" alt="Amazon Bedrock model catalog listing Claude Fable 5.2 and Claude Haiku 5.5 among 266 models" loading="lazy"></a><figcaption>The model catalog (us-east-1). Claude models are listed but locked on the Free plan.</figcaption></figure></div>
+    <div class="figs">
+      <figure><a href="img/29-quotas-zero.jpg"><img src="img/29-quotas-zero.jpg" alt="Bedrock Quotas page filtered to Haiku: every Claude Haiku row shows 0 tokens per minute" loading="lazy"></a><figcaption>Bedrock → Quotas, 8 Dec: every Claude Haiku row is at 0. Titan V2 is also 0, with "Not supported" for self-service increases.</figcaption></figure>
+      <figure><a href="img/28-kb-denied.jpg"><img src="img/28-kb-denied.jpg" alt="Knowledge base data source page with a red banner: root is not authorized to perform bedrock:ListIngestionJobs" loading="lazy"></a><figcaption>Even the root login is refused Bedrock ingestion actions on the Free plan.</figcaption></figure>
+      <figure><a href="img/30-credits.jpg"><img src="img/30-credits.jpg" alt="Billing Credits page: $140 total available, $138.11 estimated remaining, 3 active credits" loading="lazy"></a><figcaption>$140 of credits, $138 left. They carry over when you upgrade.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section class="st pad" id="rag"><div class="wrap">
+  <div class="sthead"><span class="n">19</span><h2>RAG on AWS: the hunter3x-rag stack</h2></div>
+  <p class="what">The same SEC-filing passages the app searches in Supabase, mirrored into AWS so the two can be compared like for like. One S3 file per passage, chunking off, so both pipelines rank exactly the same units. It has two search engines: the <b>Bedrock Knowledge Base</b> (Titan V2 vectors, managed Retrieve and RetrieveAndGenerate; blocked until Bedrock opens) and <b>S3 Vectors direct</b> (Supabase's own gte-small vectors, needs no Bedrock; answering today). No OpenSearch, so there is no hourly minimum: S3 Vectors bills only for storage and queries, pennies a month.</p>
+  <div class="where"><span>Console path:</span><span class="path">CloudFormation → hunter3x-rag → Resources</span><a class="btn" href="https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks?filteringText=hunter3x-rag">Open stack</a><a class="btn" href="https://us-east-1.console.aws.amazon.com/bedrock/home?region=us-east-1#/knowledge-bases">Open Knowledge Bases</a></div>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table><thead><tr><th>Piece</th><th>Name</th><th>Holds</th></tr></thead><tbody>
+        <tr><td>S3 bucket</td><td><code>3xhunter-rag-corpus-677307222200</code></td><td>One text file + metadata per passage; <code>state/</code> remembers what's exported</td></tr>
+        <tr><td>S3 Vectors bucket</td><td><code>3xhunter-rag-vectors-677307222200</code></td><td>The two indexes below</td></tr>
+        <tr><td>Index</td><td><code>rag-chunks</code></td><td>1024-dim Titan vectors, written by the Knowledge Base (empty for now)</td></tr>
+        <tr><td>Index</td><td><code>rag-chunks-gte</code></td><td>384-dim gte-small vectors copied from Supabase (full, answering)</td></tr>
+        <tr><td>Knowledge Base</td><td><b>3xhunter-rag</b> · <code>L52IYOCGCE</code></td><td>Reads the corpus bucket, embeds with Titan, stores in <code>rag-chunks</code></td></tr>
+        <tr><td>Data source</td><td><code>VPEJBIRFQH</code></td><td>The corpus bucket, chunking off</td></tr>
+        <tr><td>IAM role</td><td><code>3xhunter-rag-kb</code></td><td>Lets the KB read the bucket and call Titan, nothing else</td></tr>
+        <tr><td>Site permissions</td><td><code>3xhunter-rag-aws</code> on <code>3xhunter-bedrock</code></td><td>Lets the live site query the KB, write the corpus and use the gte index</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">View</span>See the corpus</h3><ol><li>S3 → <code>3xhunter-rag-corpus-…</code> → <b>docs/</b>. Each file is one passage; its <code>.metadata.json</code> carries ticker, section and title.</li></ol></div>
+      <div class="op"><h3><span class="t">Run</span>Load the Knowledge Base (after Bedrock opens)</h3><ol><li>Bedrock → <b>Knowledge Bases</b> → <b>3xhunter-rag</b> → data source → <b>Sync</b>. Or in the app: Admin → RAG lab → <b>Sync to AWS</b>.</li><li>Sync history should show about 7,963 documents scanned and indexed.</li></ol></div>
+      <div class="op"><h3><span class="t">Edit</span>Change the stack</h3><ol><li>Edit <code>infra/rag.yaml</code>, then run <code>scripts/aws/rag-deploy.sh</code>. It deploys the stack and refreshes the 4 Vercel settings.</li></ol></div>
+      <div class="note">Today the Knowledge Base sync shows 0 runs: its first ingestion was refused with "role 3xhunter-rag-kb is not able to call the embedding model". The role's permission is correct; the account's Titan quota of 0 is what refuses it.</div>
+    </div>
+    <div class="figs"><figure><a href="img/27-rag-stack.jpg"><img src="img/27-rag-stack.jpg" alt="Resources tab of hunter3x-rag: corpus bucket, data source, gte index, KB role, knowledge base, site role policy, all complete" loading="lazy"></a><figcaption>hunter3x-rag: 8 resources, UPDATE_COMPLETE.</figcaption></figure></div>
+  </div>
+</div></section>
+
+<section class="st pad" id="ragsite"><div class="wrap">
+  <div class="sthead"><span class="n">20</span><h2>How the app uses RAG on AWS</h2></div>
+  <p class="what">The site on Vercel is the front door. It logs in to AWS with no stored key (role <code>3xhunter-bedrock</code> through Vercel OIDC), searches AWS, and writes the answer. Today the answer comes from OpenRouter; once Bedrock opens, Claude on Bedrock writes it.</p>
+  <div class="grid">
+    <div class="ops">
+      <div class="scroll"><table class="stack"><thead><tr><th>Mode</th><th>Search</th><th>Answer</th><th>Today</th></tr></thead><tbody>
+        <tr><td><b>vectors</b></td><td>S3 Vectors, gte-small</td><td>Same prompt as Supabase</td><td>Works, about 20 s</td></tr>
+        <tr><td><b>retrieve</b></td><td>Bedrock KB Retrieve, Titan V2</td><td>Same prompt as Supabase</td><td>Falls back to vectors</td></tr>
+        <tr><td><b>generate</b></td><td>Bedrock RetrieveAndGenerate</td><td>Claude Haiku on Bedrock, native citations</td><td>Falls back after 15 s</td></tr>
+      </tbody></table></div>
+      <div class="op"><h3><span class="t">Try</span>Compare Supabase and AWS</h3><ol><li>3xhunter.com/app/admin → <b>RAG lab</b> → <b>RAG on AWS vs Supabase</b>.</li><li>Pick a mode, ask a question. Green rows are passages both engines picked.</li></ol></div>
+      <div class="op"><h3><span class="t">Auto</span>Nightly sync</h3><ol><li>Vercel cron <code>/api/cron?job=rag</code> at 09:30 UTC indexes new filings in Supabase, then copies anything new to the S3 corpus and the gte index, and starts a Knowledge Base load.</li><li>Checked 8 Dec: nothing left to export.</li></ol></div>
+      <div class="scroll"><table><thead><tr><th>Vercel setting</th><th>Value</th></tr></thead><tbody>
+        <tr><td><code>RAG_AWS_KB_ID</code></td><td>L52IYOCGCE</td></tr>
+        <tr><td><code>RAG_AWS_DS_ID</code></td><td>VPEJBIRFQH</td></tr>
+        <tr><td><code>RAG_AWS_BUCKET</code></td><td>3xhunter-rag-corpus-677307222200</td></tr>
+        <tr><td><code>RAG_AWS_REGION</code></td><td>us-east-1</td></tr>
+        <tr><td><code>AGENTS_ROLE_ARN</code></td><td>the role the site signs in as</td></tr>
+        <tr><td><code>BEDROCK_ENABLED</code></td><td>not set yet: set to 1 once Bedrock opens</td></tr>
+      </tbody></table></div>
+    </div>
+    <div class="figs"><figure><a href="img/29-quotas-zero.jpg"><img src="img/29-quotas-zero.jpg" alt="Bedrock quotas at zero" loading="lazy"></a><figcaption>The one switch between "S3 Vectors only" and the full Bedrock pipeline.</figcaption></figure></div>
   </div>
 </div></section>
 
 <section class="st pad" id="teardown"><div class="wrap">
-  <div class="sthead"><span class="n">18</span><h2>Tearing it down (or starting over)</h2></div>
+  <div class="sthead"><span class="n">21</span><h2>Tearing it down (or starting over)</h2></div>
   <p class="what">If you ever want AWS gone, this order avoids the stuck rollbacks we hit during setup. Every delete asks you to type the name, and none can be undone.</p>
   <div class="ops" style="max-width:62em">
     <div class="op"><ol>
+      <li>CloudFormation → <b>hunter3x-rag</b> → empty <code>3xhunter-rag-corpus-…</code> first, then <b>Delete stack</b>.</li>
       <li>CloudFormation → <b>hunter3x-agents-staging</b> → <b>Delete stack</b>, then <b>hunter3x-security</b> → <b>Delete stack</b>. Afterwards empty and delete the kept audit bucket <code>3xhunter-audit-677307222200</code>.</li>
       <li>CloudFormation → <b>hunter3x-agents</b> → <b>Delete stack</b>. This removes the Lambda, its URL, alarms, dashboard, logs and alarm emails.</li>
       <li>S3 → <code>3xhunter-artifacts-677307222200</code> → <b>Empty</b>.</li>
@@ -481,14 +592,17 @@ footer{padding-block:28px;color:var(--mute);font-size:14px}
 </div></section>
 
 <section class="st pad" id="todo"><div class="wrap">
-  <div class="sthead"><span class="n">✓</span><h2>Your to-do</h2></div>
-  <ol class="todo">
-    <li><b>Confirm the AWS emails</b> in the yash.gaddam@3xhunter.com inbox: the SNS subscription confirmations (stations 10 and 15; seven are pending across three topics) and the budget email verification (station 13). Without these, no alert reaches you.</li>
-    <li><b>Turn on MFA for the root login</b> (station 12). It's the single biggest enterprise-security gap left.</li>
-    <li><b>Decide on the Paid plan</b> when you're ready for Claude on Bedrock (station 17). Everything else is waiting on that one switch. After upgrading, also flip <b>EnablePaidPlanServices</b> to true (station 14).</li>
-    <li><b>Install the AWS Connector app on GitHub</b> (station 4). Until then, pushes don't start the pipelines; use <b>Release change</b>.</li>
-    <li>Optional: add the <code>SUPABASE_DB_URL</code> secret in GitHub so the nightly backups start filling the backup bucket (station 11).</li>
-  </ol>
+  <div class="sthead"><span class="n">✓</span><h2>Left to do, in order</h2></div>
+  <p class="what">Checked live on 8 December 2026. The first four need you in the console (they involve billing, your email or your security settings). Everything after "Bedrock opens" is mine.</p>
+  <div class="ops" style="max-width:62em">
+    <div class="op"><h3><span class="t">1 · You</span>Upgrade to the Paid plan: unblocks Bedrock</h3><ol><li>Console Home banner "Credits cover your free plan costs" → <b>Upgrade</b>, or Billing → Account → <b>Upgrade plan</b>.</li><li>Then Bedrock → Quotas → <b>Claude Haiku 5.5 · Geo cross-region</b> → <b>⋮</b> → request 200,000 tokens per minute.</li><li>Reply on support case #179666757600815: "Upgraded to the Paid plan; please restore Titan V2 and Claude Haiku 5.5 quotas." <a href="#bedrock">Station 17.</a></li></ol></div>
+    <div class="op"><h3><span class="t">2 · You</span>Re-subscribe to the alert emails: no alert reaches anyone today</h3><ol><li>SNS → <b>Subscriptions</b> shows 0: the old unconfirmed ones expired.</li><li>SNS → <b>Topics</b> → <b>3xhunter-alerts</b> → <b>Create subscription</b> → Protocol <b>Email</b> → your address → <b>Create</b>.</li><li>Repeat for <b>3xhunter-pipeline-alerts</b> and <b>3xhunter-ops-alerts</b>.</li><li>Open each "AWS Notification – Subscription Confirmation" email → <b>Confirm subscription</b> within 3 days. <a href="#email">Station 10.</a></li></ol></div>
+    <div class="op"><h3><span class="t">3 · You</span>Turn on MFA for the root login</h3><ol><li>Top-right name → <b>Security credentials</b> → <b>Assign MFA device</b> → authenticator app → scan the code → enter two codes → <b>Add MFA</b>.</li><li>IAM's dashboard still shows "Add MFA for root user". It's the biggest security gap left. <a href="#iam">Station 12.</a></li></ol></div>
+    <div class="op"><h3><span class="t">4 · You</span>Fix the nightly database backup: failing every night</h3><ol><li>The GitHub job <b>db-backup</b> fails with "Repo secret SUPABASE_DB_URL is missing" (last 3 nights).</li><li>Supabase → Project settings → <b>Database</b> → <b>Connection string</b> → URI (session pooler) → copy, with your database password filled in.</li><li>GitHub → stockanalyzer → Settings → <b>Secrets and variables → Actions</b> → <b>New repository secret</b> → name <code>SUPABASE_DB_URL</code> → paste → <b>Add</b>.</li><li>Actions → <b>db-backup</b> → <b>Run workflow</b> to test. <a href="#s3">Station 11.</a></li></ol></div>
+    <div class="op"><h3><span class="t">5 · You</span>Let pushes start the pipeline</h3><ol><li>The pipelines last ran 5 days ago, though main has moved on since: GitHub pushes aren't triggering them.</li><li>GitHub → Settings → Applications → <b>AWS Connector for GitHub</b> → <b>Configure</b> → give it the stockanalyzer repo → <b>Save</b>.</li><li>Until then: CodePipeline → <b>3xhunter</b> → <b>Release change</b>. <a href="#github">Station 4.</a></li></ol></div>
+    <div class="op"><h3><span class="t">6 · Claude</span>When Bedrock opens</h3><ol><li>Set <code>BEDROCK_ENABLED=1</code> on Vercel and redeploy. The assistant moves to Claude on Bedrock.</li><li>Run the first Knowledge Base load and test Retrieve and RetrieveAndGenerate end to end.</li><li>Rerun the golden-set eval on Claude and compare AWS with Supabase.</li><li>Turn on the agents path (Lambda) for the assistant, with OpenRouter as fallback.</li><li>Set <code>EnablePaidPlanServices=true</code> on hunter3x-security (GuardDuty and Security Hub).</li></ol></div>
+    <div class="op"><h3><span class="t">7 · Later</span>Housekeeping</h3><ol><li>Move CodeBuild to the Amazon Linux 2023 image (the banner warning).</li><li>Make an IAM Identity Center admin user for daily work; keep root for emergencies.</li><li>Optional: OpenRouter credit ($10) for Claude answers before Bedrock opens.</li></ol></div>
+  </div>
 </div></section>
 
-<footer class="pad"><div class="wrap">Screenshots taken from the live console on 2–3 December 2026; production last deployed from commit 88d3c0f. Click any screenshot to open it full size.</div></footer>
+<footer class="pad"><div class="wrap">Screenshots taken from the live console on 2–3 and 8 December 2026. Stations 0, 17, 19, 20 and the to-do list were updated on 8 December; the agents pipeline last deployed commit 88d3c0f. Click any screenshot to open it full size.</div></footer>
